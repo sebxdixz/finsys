@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>FinSys · Finanzas personales</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="ambient ambient-one"></div>
+    <div class="ambient ambient-two"></div>
+
+    <main class="shell">
+      <header class="topbar">
+        <div class="brand-wrap">
+          <div class="brand-mark" aria-hidden="true">F</div>
+          <div>
+            <p class="eyebrow">FINANZAS PERSONALES</p>
+            <h1>FinSys</h1>
+          </div>
+        </div>
+        <div class="top-actions">
+          <div id="sync-status" class="status-pill status-offline">
+            <span class="status-dot"></span>
+            <span>Sin configurar</span>
+          </div>
+          <button id="review-button" class="button button-review" hidden>
+            Por clasificar <span id="review-count">0</span>
+          </button>
+          <button id="configure-button" class="button button-secondary">Conectar Fintoc</button>
+          <button id="sync-button" class="button button-primary" disabled>
+            <span class="sync-icon" aria-hidden="true">↻</span>
+            Actualizar ahora
+          </button>
+        </div>
+      </header>
+
+      <section id="fintoc-health-banner" class="fintoc-health-banner" hidden aria-live="polite">
+        <div>
+          <strong id="fintoc-health-title">Fintoc necesita atención</strong>
+          <p id="fintoc-health-copy"></p>
+        </div>
+        <div id="fintoc-health-actions" class="fintoc-health-actions"></div>
+      </section>
+
+      <nav class="app-nav" aria-label="Secciones">
+        <button class="nav-tab active" type="button" data-view="overview">Resumen</button>
+        <button class="nav-tab" type="button" data-view="cashflow">Flujo de Caja</button>
+        <button class="nav-tab" type="button" data-view="profile">Perfil y Metas</button>
+        <button class="nav-tab" type="button" data-view="cards">Tarjetas</button>
+        <button class="nav-tab" type="button" data-view="payments">Pagos</button>
+        <span class="nav-hint">Consulta, organiza y actúa desde un solo lugar.</span>
+      </nav>
+
+      <div id="overview-view" class="app-view">
+
+      <section class="hero">
+        <div>
+          <p class="eyebrow">DASHBOARD PERSONAL</p>
+          <h2>Tus Finanzas</h2>
+          <p class="hero-copy">Visualiza, organiza y optimiza tus gastos.</p>
+        </div>
+        <div class="hero-right">
+          <div class="month-quick-filters">
+            <button class="month-quick-btn active" type="button" data-period="current">Este mes</button>
+            <button class="month-quick-btn" type="button" data-period="last">Mes anterior</button>
+            <button class="month-quick-btn" type="button" data-period="3months">3 meses</button>
+            <button class="month-quick-btn" type="button" data-period="all">Todo</button>
+          </div>
+          <form id="date-form" class="date-filter">
+            <label>
+              Desde
+              <input id="date-from" name="from" type="date" value="2024-01-01">
+            </label>
+            <span class="date-arrow">→</span>
+            <label>
+              Hasta
+              <input id="date-to" name="to" type="date">
+            </label>
+            <button class="icon-button" type="submit" aria-label="Aplicar rango">✓</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="kpi-grid" aria-label="Resumen financiero">
+        <article class="kpi-card card-income">
+          <div class="kpi-head"><span>Ingreso Mensual</span><span class="trend trend-up">↗</span></div>
+          <strong id="total-income">$0</strong>
+          <small id="salary-detail">Promedio mensual</small>
+        </article>
+        <article class="kpi-card card-expense">
+          <div class="kpi-head"><span>Gasto Mensual</span><span class="trend trend-down">↘</span></div>
+          <strong id="total-expenses">$0</strong>
+          <small id="expense-detail">Promedio mensual</small>
+        </article>
+        <article class="kpi-card card-net">
+          <div class="kpi-head"><span>Por ahorrar al próximo sueldo</span><span class="trend">◎</span></div>
+          <strong id="total-net">$0</strong>
+          <small id="savings-detail">Ahorrado este ciclo: $0</small>
+        </article>
+        <article class="kpi-card card-balance">
+          <div class="kpi-head"><span>Saldo disponible</span><span class="trend">◫</span></div>
+          <strong id="available-balance">$0</strong>
+          <small id="account-detail">Sin cuentas</small>
+        </article>
+        <article class="kpi-card card-coverage">
+          <div class="kpi-head"><span>Cobertura</span><span id="coverage-badge" class="badge">0%</span></div>
+          <strong id="coverage-pct">0%</strong>
+          <div class="progress-bar-wrap"><div id="coverage-bar" class="progress-bar-fill" style="width: 0%;"></div></div>
+          <small id="coverage-detail">0 de 0 trackeados</small>
+        </article>
+        <article class="kpi-card card-budget" id="budget-card" hidden>
+          <div class="kpi-head"><span>Gasto variable del ciclo</span><span id="budget-pace-badge" class="badge">—</span></div>
+          <span id="budget-result-label" class="kpi-value-label">Disponible del presupuesto mensual</span>
+          <strong id="budget-remaining">$0</strong>
+          <div class="budget-numbers">
+            <span>Gastado <b id="budget-spent">$0</b></span>
+            <span>Presupuesto <b id="budget-limit">$0</b></span>
+          </div>
+          <div class="progress-bar-wrap"><div id="budget-bar" class="progress-bar-fill" style="width: 0%;"></div></div>
+          <small id="budget-detail">Configura tu presupuesto en Perfil y Metas</small>
+        </article>
+      </section>
+
+      <section class="agent-strip">
+        <div><p class="eyebrow">REGLAS Y CLASIFICACIÓN</p><h3>Patrones de categorización.</h3></div>
+        <div class="agent-stat"><strong id="agent-classified">0</strong><span>categorizados automáticamente</span></div>
+        <div class="agent-stat"><strong id="agent-patterns">0</strong><span>patrones unificados</span></div>
+        <div class="agent-stat"><strong id="agent-suggested">0</strong><span>sugerencias por revisar</span></div>
+        <button id="run-agent-button" class="button button-primary" type="button">Ejecutar reglas</button>
+      </section>        </article>
+      </section>
+
+      <section class="dashboard-grid">
+        <article class="panel monthly-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">EVOLUCIÓN</p>
+              <h3>Ingresos vs. gastos</h3>
+            </div>
+            <div class="legend"><span><i class="income-dot"></i> Ingresos</span><span><i class="expense-dot"></i> Gastos</span></div>
+          </div>
+          <div id="monthly-chart" class="monthly-chart empty-state">Aún no hay datos para mostrar.</div>
+        </article>
+
+        <article class="panel category-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">DISTRIBUCIÓN</p>
+              <h3>Gastos por categoría</h3>
+            </div>
+          </div>
+          <div id="category-chart" class="category-chart empty-state">Aún no hay gastos categorizados.</div>
+        </article>
+      </section>
+
+      <section class="panel leaks-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">DIAGNÓSTICO FINANCIERO</p>
+            <h3>Fugas de dinero y compras discrecionales</h3>
+          </div>
+          <span class="muted">Identifica consumos secundarios para optimizar el ahorro mensual</span>
+        </div>
+        <div class="leaks-grid">
+          <div class="leak-card">
+            <h4>Comercios y consumos con mayor gasto</h4>
+            <div id="top-leaks-list" class="leaks-list empty-state">Cargando análisis de fugas...</div>
+          </div>
+          <div class="leak-card leak-tips-card">
+            <h4>Alertas de Ahorro</h4>
+            <ul id="leak-tips-list" class="leak-tips">
+              <li>Usa la bandeja de <strong>Por clasificar</strong> para responder y enseñar al sistema.</li>
+              <li>Un abono cercano al sueldo configurado en Perfil y Metas se reconoce como remuneración; puedes corregirlo y enseñar una regla.</li>
+              <li>Alcanzar el 70% de gastos categorizados permite identificar fugas en delivery, compras y entretenimiento.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel accounts-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">CUENTAS</p>
+            <h3>Posición bancaria</h3>
+          </div>
+          <div class="panel-actions"><span id="last-sync" class="muted">Nunca sincronizado</span><button id="add-connection-button" class="button button-secondary" type="button">Agregar cuenta bancaria</button></div>
+        </div>
+        <div id="accounts-list" class="accounts-list empty-state">Conecta Fintoc para cargar tus cuentas.</div>
+      </section>
+
+      <section class="panel monthly-detail-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">HISTÓRICO</p>
+            <h3>Detalle de cada mes</h3>
+          </div>
+          <span class="muted">Ingresos, gastos y resultado mensual</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Mes</th><th class="amount-column">Ingresos</th><th class="amount-column">Gastos</th><th class="amount-column">Resultado</th><th class="amount-column">Movimientos</th></tr></thead>
+            <tbody id="monthly-detail-body"><tr><td colspan="5" class="table-empty">Aún no hay historial mensual.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel movements-panel">
+        <div class="panel-heading movements-heading">
+          <div>
+            <p class="eyebrow">DETALLE</p>
+            <h3>Movimientos</h3>
+          </div>
+          <div class="movement-filters">
+            <input id="search-input" type="search" placeholder="Buscar movimiento…">
+            <select id="type-filter">
+              <option value="">Todos</option>
+              <option value="Ingreso">Ingresos</option>
+              <option value="Gasto">Gastos</option>
+            </select>
+            <select id="category-filter">
+              <option value="">Todas las categorías</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Descripción</th>
+                <th>Categoría</th>
+                <th>Cuenta</th>
+                <th class="amount-column">Monto</th>
+              </tr>
+            </thead>
+            <tbody id="movements-body">
+              <tr><td colspan="5" class="table-empty">Aún no hay movimientos.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      </div>
+
+      <div id="cashflow-view" class="app-view" hidden>
+        <section class="cashflow-focus" aria-label="Plan del mes actual">
+          <article><span>Ingreso esperado</span><strong id="cf-focus-income">$0</strong><small id="cf-focus-month">Mes actual</small></article>
+          <article><span>Salidas planificadas</span><strong id="cf-focus-outflow">$0</strong><small>Compromisos, vida, tarjeta y ahorro</small></article>
+          <article><span>Ahorro objetivo</span><strong id="cf-focus-savings">$0</strong><small id="cf-focus-savings-copy">Meta del sueldo</small></article>
+          <article><span>Exceso proyectado</span><strong id="cf-focus-result">$0</strong><small id="cf-focus-spendable">Disponible para ajustar</small></article>
+        </section>
+        <section class="panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">FLUJO DE CAJA</p>
+              <h3>Plan vs. realidad, mes a mes</h3>
+            </div>
+            <div class="panel-actions">
+              <button id="cashflow-plan-button" class="button button-secondary" type="button">Planificar mes</button>
+              <select id="cashflow-months" class="select-input">
+                <option value="6" selected>6 meses anteriores + proyección</option>
+                <option value="12">12 meses anteriores + proyección</option>
+                <option value="24">24 meses anteriores + proyección</option>
+              </select>
+            </div>
+          </div>
+          <div id="cashflow-chart" class="cashflow-chart empty-state">Cargando flujo de caja…</div>
+          <div class="table-scroll">
+            <table class="cashflow-table">
+              <thead id="cashflow-head"></thead>
+              <tbody id="cashflow-body"></tbody>
+            </table>
+          </div>
+          <p class="muted cashflow-note">Cada celda muestra <strong>real</strong> y debajo el plan. Los meses futuros parten con una sugerencia calculada desde tu sueldo, meta y últimos tres meses; puedes reemplazarla. El mes actual está incompleto.</p>
+        </section>
+      </div>
+
+      <div id="profile-view" class="app-view" hidden>
+        <section class="payments-hero">
+          <div>
+            <p class="eyebrow">CONFIGURACIÓN DE PERFIL Y METAS</p>
+            <h2>Tu Perfil y Capacidad de Ahorro</h2>
+            <p class="hero-copy">Ajusta tu sueldo real, estilo de vida y meta objetivo para calcular tu costo fijo base y diagnóstico personalizado.</p>
+          </div>
+        </section>
+
+        <section class="panel savings-panel">
+          <div class="savings-copy">
+            <p class="eyebrow">PERFIL DE GASTO BASE Y AHORRO</p>
+            <h3>Diagnóstico de Ahorro Personal</h3>
+            <p>Define tu estilo de vida para estimar tu presupuesto de costo fijo base y optimizar tu capacidad de ahorro mensual.</p>
+          </div>
+          <form id="plan-form" class="plan-form">
+            <label>
+              Sueldo Líquido Recibido
+              <input id="expected-salary" type="number" min="1" step="1000" placeholder="Ej: 1500000" required>
+            </label>
+            <label>
+              Meta de Ahorro Objetivo
+              <div class="percent-input"><input id="target-percent" type="number" min="1" max="90" value="25" required><span>%</span></div>
+            </label>
+            <label>
+              Presupuesto "Estilo de Vida" por ciclo
+              <input id="lifestyle-budget" type="number" min="0" step="1000" value="0">
+              <small>Lo que puedes gastar entre un sueldo y el siguiente, después de inversión, ahorro y aportes. Con 0 la tarjeta de presupuesto se oculta.</small>
+            </label>
+            <label>
+              ¿Dónde vives actualmente?
+              <select id="housing-select" class="select-input">
+                <option value="padres" selected>Con mis padres (Costo fijo bajo)</option>
+                <option value="arriendo">En arriendo (Depto / Casa)</option>
+                <option value="dividendo">Dividendo propio</option>
+              </select>
+            </label>
+            <label>
+              ¿Cómo te movilizas?
+              <select id="vehicle-select" class="select-input">
+                <option value="transporte" selected>Transporte público y aplicaciones</option>
+                <option value="auto">Auto propio (Combustible, seguro, mantención)</option>
+              </select>
+            </label>
+            <label>
+              Gastos fijos adicionales
+              <select id="dependents-select" class="select-input">
+                <option value="sin_cargas" selected>Sin mascotas ni cargas adicionales</option>
+                <option value="mascotas">Con mascotas (Alimento / Vet)</option>
+                <option value="familia">Cargas familiares directas</option>
+              </select>
+            </label>
+            <button class="button button-primary" type="submit">Actualizar Perfil</button>
+          </form>
+          <div class="plan-results">
+            <div><span>Sueldo Líquido Real</span><strong id="profile-salary">$0</strong><small>Configurado en tu perfil</small></div>
+            <div><span>Gasto Base Fijo Estimado</span><strong id="estimated-fixed-expenses">$0</strong><small>Costo vital de supervivencia</small></div>
+            <div><span>Gasto Mensual Promedio Real</span><strong id="average-expenses">$0</strong><small id="months-analyzed">Histórico reciente</small></div>
+            <div><span>Ahorro Sugerido</span><strong id="recommended-savings">$0</strong><small id="saving-percent-detail">Meta recomendada</small></div>
+            <div><span>Límite de Gasto Mensual</span><strong id="spending-limit">$0</strong><small>Para cumplir la meta</small></div>
+            <div class="advice-block"><span class="advice-title">💡 Diagnóstico de Ahorro:</span><p id="savings-advice" class="advice-text">Cargando sugerencias...</p></div>
+          </div>
+        </section>
+      </div>
+
+      <div id="payments-view" class="app-view" hidden>
+        <section class="payments-hero">
+          <div>
+            <p class="eyebrow">CENTRO DE PAGOS</p>
+            <h2>Lo que debes pagar, bajo control.</h2>
+            <p class="hero-copy">Guarda destinatarios, programa fechas y confirma cada transferencia directamente en el flujo seguro de Fintoc.</p>
+          </div>
+          <div class="payment-actions">
+            <button id="payment-config-button" class="button button-secondary" type="button">Configurar pagos</button>
+            <button id="new-recipient-button" class="button button-secondary" type="button">Nuevo destinatario</button>
+            <button id="new-schedule-button" class="button button-primary" type="button">Programar pago</button>
+          </div>
+        </section>
+
+        <div id="payments-availability" class="payment-notice">
+          <strong>Pagos protegidos por confirmación bancaria</strong>
+          <span>FinSys prepara el pago automáticamente; el banco exige tu autorización final dentro de Fintoc.</span>
+        </div>
+
+        <section class="payment-metrics" aria-label="Resumen de pagos">
+          <article><span>Pagos activos</span><strong id="payments-active">0</strong><small>Programaciones vigentes</small></article>
+          <article><span>Comprometido mensual</span><strong id="payments-monthly">$0</strong><small>Pagos con frecuencia mensual</small></article>
+          <article><span>Por confirmar</span><strong id="payments-awaiting">0</strong><small>Enlaces Fintoc preparados</small></article>
+          <article><span>Vencidos hoy</span><strong id="payments-due">0</strong><small>Requieren atención</small></article>
+        </section>
+
+        <section class="payments-grid">
+          <article class="panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">AGENDA</p><h3>Próximos pagos</h3></div>
+              <span class="muted">Preparación automática cada 15 minutos</span>
+            </div>
+            <div id="payment-schedules" class="payment-list empty-state">No hay pagos programados.</div>
+          </article>
+          <article class="panel">
+            <div class="panel-heading">
+              <div><p class="eyebrow">DESTINATARIOS</p><h3>Cuentas guardadas</h3></div>
+              <span class="muted">RUT y cuenta cifrados</span>
+            </div>
+            <div id="payment-recipients" class="recipient-list empty-state">No hay destinatarios.</div>
+          </article>
+        </section>
+
+        <section class="panel payment-history-panel">
+          <div class="panel-heading">
+            <div><p class="eyebrow">TRAZABILIDAD</p><h3>Historial de pagos</h3></div>
+            <span class="muted">Preparado → confirmado → completado</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Fecha</th><th>Concepto</th><th>Destinatario</th><th>Estado</th><th class="amount-column">Monto</th><th></th></tr></thead>
+              <tbody id="payment-attempts"><tr><td colspan="6" class="table-empty">Aún no hay intentos de pago.</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div id="cards-view" class="app-view" hidden>
+        <section class="payments-hero">
+          <div>
+            <p class="eyebrow">TARJETAS DE CRÉDITO</p>
+            <h2>Compra hoy, sin perder la cuenta.</h2>
+            <p class="hero-copy">Importa las compras de tus estados de cuenta, ordénalas por comercio y prepara el pago sin duplicar el gasto.</p>
+          </div>
+          <div class="payment-actions">
+            <button id="new-card-button" class="button button-secondary" type="button">Agregar tarjeta</button>
+            <button id="import-card-button" class="button button-primary" type="button">Agregar compras</button>
+          </div>
+        </section>
+
+        <div id="cards-availability" class="payment-notice">
+          <strong>Tu conexión Fintoc no expone tarjetas</strong>
+          <span>Las compras se incorporan desde un CSV del banco o mediante carga rápida. El pago de la tarjeta se concilia aparte.</span>
+        </div>
+
+        <section class="payment-metrics">
+          <article><span>Gasto del mes</span><strong id="cards-month-spending">$0</strong><small>Compras importadas</small></article>
+          <article><span>Tarjetas</span><strong id="cards-count">0</strong><small>Activas en FinSys</small></article>
+          <article><span>Compras del mes</span><strong id="cards-transactions">0</strong><small>Transacciones registradas</small></article>
+          <article><span>Sin duplicar</span><strong>✓</strong><small>El pago bancario se excluye al importar compras</small></article>
+        </section>
+
+        <section class="panel cards-panel">
+          <div class="panel-heading"><div><p class="eyebrow">CUPO Y VENCIMIENTO</p><h3>Tus tarjetas</h3></div><span class="muted">Compras, próximo pago y cupo estimado</span></div>
+          <div id="cards-list" class="cards-list empty-state">Agrega tu primera tarjeta.</div>
+        </section>
+
+        <section class="panel card-transactions-panel">
+          <div class="panel-heading"><div><p class="eyebrow">COMPRAS</p><h3>Movimientos de tarjeta</h3></div><span class="muted">También aparecen en el resumen general</span></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Fecha</th><th>Comercio</th><th>Tarjeta</th><th>Categoría</th><th class="amount-column">Monto</th></tr></thead>
+            <tbody id="card-transactions"><tr><td colspan="5" class="table-empty">Aún no hay compras importadas.</td></tr></tbody>
+          </table></div>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="fintoc-dialog" class="credential-dialog">
+      <form id="fintoc-form" method="dialog">
+        <button id="close-dialog" class="dialog-close" type="button" aria-label="Cerrar">×</button>
+        <div class="dialog-icon">⌁</div>
+        <p class="eyebrow">CONEXIÓN BANCARIA</p>
+        <h2>Conecta Fintoc</h2>
+        <p id="fintoc-dialog-copy" class="dialog-copy">Ingresa una vez las credenciales privadas de tu Dashboard Fintoc. FinSys detectará automáticamente el banco y las cuentas incluidas en el Link.</p>
+
+        <label class="field-label">
+          Nombre para esta conexión
+          <input id="initial-connection-name" maxlength="100" placeholder="Ej: Mi banco principal">
+        </label>
+        <label class="field-label">
+          Uso inicial de sus cuentas
+          <select id="initial-connection-purpose">
+            <option value="primary">Principal (saldo, ingresos y gastos diarios)</option>
+            <option value="general">Secundaria / uso diario</option>
+            <option value="savings">Ahorro</option>
+            <option value="transport">Transporte</option>
+            <option value="savings_transport">Ahorro y transporte</option>
+            <option value="excluded">Solo archivo, sin incluir en análisis</option>
+          </select>
+          <small>Después podrás asignar un uso distinto a cada cuenta encontrada.</small>
+        </label>
+
+        <label class="field-label">
+          Secret Key
+          <input id="secret-key" type="password" autocomplete="off" placeholder="sk_live_…">
+          <small id="secret-key-help">Debe comenzar con <code>sk_live_</code>. La Public Key <code>pk_live_</code> no sirve para consultar movimientos.</small>
+        </label>
+        <label class="field-label">
+          Link Token
+          <input id="link-token" type="password" autocomplete="off" placeholder="link_…_token_…" required>
+          <small>Usa el token completo del enlace bancario, no solamente el Link ID.</small>
+        </label>
+
+        <div id="credential-error" class="form-error" hidden></div>
+        <button id="save-credentials" class="button button-primary button-full" type="submit">Validar, guardar y sincronizar</button>
+        <p class="security-note">La página solo escucha en localhost. Las credenciales nunca se devuelven al navegador después de guardarlas.</p>
+      </form>
+    </dialog>
+
+    <dialog id="review-dialog" class="review-dialog">
+      <form id="review-form" method="dialog">
+        <button id="close-review" class="dialog-close" type="button" aria-label="Cerrar">×</button>
+        <p class="eyebrow">POR CLASIFICAR</p>
+        <div class="review-progress"><span id="review-position">1 de 1</span></div>
+        <div class="review-movement">
+          <p id="review-description">Movimiento</p>
+          <strong id="review-amount">$0</strong>
+          <small id="review-meta">Fecha · Cuenta</small>
+        </div>
+        <button id="review-suggestion" class="agent-suggestion" type="button" hidden></button>
+        <h2>¿Qué tipo de gasto es?</h2>
+        <div id="category-options" class="category-options"></div>
+        <label class="custom-category">
+          Otra categoría
+          <input id="custom-category" type="text" maxlength="80" placeholder="Ej: Gimnasio, regalos, seguros…">
+        </label>
+        <label class="similar-check">
+          <input id="apply-similar" type="checkbox" checked>
+          <span>Aplicar también al mismo comercio o patrón reconocido</span>
+        </label>
+        <div id="review-error" class="form-error" hidden></div>
+        <div class="review-actions">
+          <button id="skip-review" class="button button-secondary" type="button">Dejar para después</button>
+          <button id="toggle-split" class="button button-secondary" type="button">Dividir cuenta</button>
+          <button id="save-category" class="button button-primary" type="submit" disabled>Guardar categoría</button>
+        </div>
+        <div id="split-section" class="split-section" hidden style="margin-top: 16px; padding: 16px; background: var(--paper-soft); border-radius: 8px;">
+          <h3>Dividir Gasto Compartido</h3>
+          <p class="muted" style="margin-bottom: 12px; font-size: 12px;">Ingresa el monto que te corresponde a ti (en negativo). El resto se registrará como "Gasto Compartido" por cobrar y no sumará a tus gastos mensuales.</p>
+          <label class="field-label">Tu parte del gasto (Ej: -15000)
+            <input id="split-user-amount" type="number" max="-1" placeholder="-15000">
+          </label>
+          <button id="save-split" class="button button-primary button-full" type="button" style="margin-top: 12px;">Dividir Gasto</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="payment-config-dialog" class="credential-dialog">
+      <form id="payment-config-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="payment-config-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">FINTOC PAGOS</p>
+        <h2>Activa el centro de pagos</h2>
+        <p class="dialog-copy">La Secret Key ya está protegida en FinSys. Guarda aquí la Public Key del mismo ambiente para identificar tu integración de pagos.</p>
+        <label class="field-label">Public Key
+          <input id="payment-public-key" type="password" autocomplete="off" placeholder="pk_live_…" required>
+          <small>Los pagos directos deben estar habilitados por Fintoc para tu organización.</small>
+        </label>
+        <button class="button button-primary button-full" type="submit">Guardar configuración</button>
+      </form>
+    </dialog>
+
+    <dialog id="connection-dialog" class="credential-dialog">
+      <form id="connection-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="connection-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">NUEVA CONEXIÓN</p>
+        <h2 id="connection-dialog-title">Agrega una cuenta bancaria</h2>
+        <p id="connection-dialog-copy" class="dialog-copy">Crea la conexión en Fintoc y pega el Link Token completo. Usaremos la Secret Key que ya está guardada; el token nuevo también quedará cifrado.</p>
+        <label class="field-label">Banco
+          <select id="connection-institution"></select>
+          <small>Es solo una ayuda visual: FinSys verificará la institución real informada por el Link Token.</small>
+        </label>
+        <label class="field-label">Nombre de la cuenta
+          <input id="connection-name" maxlength="100" placeholder="Ej: Cuenta histórica" required>
+        </label>
+        <label class="field-label">Uso de la cuenta
+          <select id="connection-purpose">
+            <option value="primary">Principal (saldo, ingresos y gastos diarios)</option>
+            <option value="general">Secundaria / uso diario</option>
+            <option value="savings">Ahorro</option>
+            <option value="transport">Transporte</option>
+            <option value="savings_transport">Ahorro y transporte</option>
+            <option value="excluded">Solo archivo, sin incluir en análisis</option>
+          </select>
+          <small>Este será el uso inicial de las cuentas del Link. Después puedes cambiar cada una por separado.</small>
+        </label>
+        <label class="field-label">Link Token de Fintoc
+          <input id="connection-link-token" type="password" autocomplete="off" placeholder="link_…_token_…" required>
+        </label>
+        <div id="connection-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Validar y agregar cuenta</button>
+      </form>
+    </dialog>
+
+    <dialog id="recipient-dialog" class="credential-dialog">
+      <form id="recipient-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="recipient-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">NUEVO DESTINATARIO</p>
+        <h2>Guarda una cuenta</h2>
+        <div class="form-grid">
+          <label class="field-label full-field">Nombre o empresa<input id="recipient-name" maxlength="100" required></label>
+          <label class="field-label">RUT<input id="recipient-rut" placeholder="12.345.678-5" required></label>
+          <label class="field-label">Banco<select id="recipient-bank" required></select></label>
+          <label class="field-label">Tipo de cuenta<select id="recipient-account-type"><option value="checking_account">Cuenta corriente</option><option value="sight_account">Cuenta vista</option></select></label>
+          <label class="field-label">Número de cuenta<input id="recipient-account-number" inputmode="numeric" autocomplete="off" required></label>
+        </div>
+        <div id="recipient-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Guardar destinatario</button>
+      </form>
+    </dialog>
+
+    <dialog id="schedule-dialog" class="credential-dialog">
+      <form id="schedule-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="schedule-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">PROGRAMAR PAGO</p>
+        <h2>¿Qué debes pagar?</h2>
+        <div class="form-grid">
+          <label class="field-label full-field">Concepto<input id="schedule-name" maxlength="120" placeholder="Ej: Arriendo, dividendo, proveedor…" required></label>
+          <label class="field-label full-field">Destinatario<select id="schedule-recipient" required></select></label>
+          <label class="field-label">Monto<input id="schedule-amount" type="number" min="100" step="1" placeholder="350000" required></label>
+          <label class="field-label">Primera fecha<input id="schedule-date" type="date" required></label>
+          <label class="field-label full-field">Frecuencia<select id="schedule-frequency"><option value="once">Una sola vez</option><option value="monthly">Todos los meses</option></select></label>
+        </div>
+        <label class="similar-check"><input id="schedule-auto" type="checkbox" checked><span>Preparar automáticamente el enlace de pago cuando llegue la fecha</span></label>
+        <div class="payment-safety">FinSys no enviará dinero por sí solo. Abrirás Fintoc para revisar el destinatario, el monto y autorizar con tu banco.</div>
+        <div id="schedule-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Guardar programación</button>
+      </form>
+    </dialog>
+
+    <dialog id="card-dialog" class="credential-dialog">
+      <form id="card-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="card-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">NUEVA TARJETA</p><h2>Agrega una tarjeta</h2>
+        <div class="form-grid">
+          <label class="field-label full-field">Nombre<input id="card-name" placeholder="Ej: Visa principal" required></label>
+          <label class="field-label">Banco<input id="card-bank" placeholder="Ej: Mi banco" required></label>
+          <label class="field-label">Últimos 4 dígitos<input id="card-last4" inputmode="numeric" maxlength="4" required></label>
+          <label class="field-label">Cupo total<input id="card-limit" type="number" min="1" step="1"></label>
+          <label class="field-label">Día de cierre<input id="card-closing-day" type="number" min="1" max="31"></label>
+          <label class="field-label">Día de vencimiento<input id="card-due-day" type="number" min="1" max="31"></label>
+          <label class="field-label full-field">Destinatario para pagarla<select id="card-payment-recipient"><option value="">Vincular después</option></select></label>
+        </div>
+        <div class="payment-safety">La conexión Fintoc actual no devuelve tarjetas. FinSys guardará esta tarjeta localmente y cifrará sus movimientos.</div>
+        <div id="card-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Guardar tarjeta</button>
+      </form>
+    </dialog>
+
+    <dialog id="cashflow-plan-dialog" class="credential-dialog cashflow-plan-dialog">
+      <form id="cashflow-plan-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="cashflow-plan-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">PLAN DEL MES</p><h2>Decide antes de gastar</h2>
+        <p class="dialog-copy">Define el sueldo, compromisos, tarjeta y ahorro. Los movimientos bancarios completarán la columna real automáticamente.</p>
+        <label class="field-label">Mes<input id="cashflow-plan-month" type="month" required></label>
+        <div class="form-grid">
+          <label class="field-label">Sueldo esperado<input id="cashflow-plan-salary" type="number" min="0" step="1"></label>
+          <label class="field-label">Otros ingresos<input id="cashflow-plan-other-income" type="number" min="0" step="1"></label>
+          <label class="field-label">Compromisos fijos<input id="cashflow-plan-fixed" type="number" min="0" step="1"></label>
+          <label class="field-label">Presupuesto variable<input id="cashflow-plan-variable" type="number" min="0" step="1"></label>
+          <label class="field-label">Pago de tarjeta<input id="cashflow-plan-card" type="number" min="0" step="1"></label>
+          <label class="field-label">Ahorro objetivo<input id="cashflow-plan-savings" type="number" min="0" step="1"></label>
+          <label class="field-label full-field">Compras planificadas<input id="cashflow-plan-purchases" type="number" min="0" step="1"></label>
+          <label class="field-label full-field">Detalle de compras<input id="cashflow-plan-notes" maxlength="500" placeholder="Ej: ropa, viaje, equipo…"></label>
+        </div>
+        <label class="detail-apply-similar"><input id="cashflow-plan-repeat" type="checkbox"> Repetir sueldo, fijos, presupuesto y ahorro durante 12 meses</label>
+        <div id="cashflow-plan-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Guardar plan mensual</button>
+      </form>
+    </dialog>
+
+    <dialog id="card-import-dialog" class="credential-dialog card-import-dialog">
+      <form id="card-import-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="card-import-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">COMPRAS DE TARJETA</p><h2>Agrega los gastos</h2>
+        <label class="field-label">Tarjeta<select id="card-import-card" required></select></label>
+        <div class="csv-import-box">
+          <label class="field-label">Importar CSV del banco<input id="card-csv-file" type="file" accept=".csv,text/csv"></label>
+          <small>Reconoce columnas como fecha, descripción/comercio, monto y cuotas. No sube el archivo fuera de tu computador.</small>
+        </div>
+        <div class="form-divider"><span>o agrega una compra rápida</span></div>
+        <div class="form-grid">
+          <label class="field-label">Fecha<input id="card-purchase-date" type="date"></label>
+          <label class="field-label">Monto<input id="card-purchase-amount" type="number" min="1" step="1"></label>
+          <label class="field-label full-field">Comercio o descripción<input id="card-purchase-description" maxlength="300"></label>
+        </div>
+        <div id="card-import-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Importar y categorizar</button>
+      </form>
+    </dialog>
+
+    <dialog id="card-payment-dialog" class="credential-dialog">
+      <form id="card-payment-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="card-payment-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">PAGO DE TARJETA</p><h2 id="card-payment-title">Programar pago</h2>
+        <input id="card-payment-card-id" type="hidden">
+        <div class="form-grid">
+          <label class="field-label">Monto<input id="card-payment-amount" type="number" min="100" step="1" required></label>
+          <label class="field-label">Fecha<input id="card-payment-date" type="date" required></label>
+          <label class="field-label full-field">Frecuencia<select id="card-payment-frequency"><option value="once">Solo este pago</option><option value="monthly">Preparar todos los meses</option></select></label>
+        </div>
+        <div class="payment-safety">El pago se preparará en el Centro de Pagos y requerirá tu confirmación bancaria en Fintoc.</div>
+        <div id="card-payment-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Programar pago</button>
+      </form>
+    </dialog>
+
+    <dialog id="movement-detail-dialog" class="credential-dialog movement-detail-dialog">
+      <div class="movement-detail-content">
+        <button class="dialog-close" type="button" data-close-dialog="movement-detail-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">DETALLE BANCARIO</p>
+        <h2 id="detail-description">Movimiento</h2>
+        <div class="detail-amount-row"><strong id="detail-amount">$0</strong><span id="detail-category" class="category-badge">Categoría</span></div>
+        <dl class="detail-grid">
+          <div><dt>Fecha contable</dt><dd id="detail-post-date">—</dd></div>
+          <div><dt>Fecha de transacción</dt><dd id="detail-transaction-date">—</dd></div>
+          <div><dt>Cuenta</dt><dd id="detail-account">—</dd></div>
+          <div><dt>Tipo bancario</dt><dd id="detail-type">—</dd></div>
+          <div><dt>Referencia</dt><dd id="detail-reference">—</dd></div>
+          <div><dt>Comentario</dt><dd id="detail-comment">—</dd></div>
+          <div><dt>Origen</dt><dd id="detail-sender">—</dd></div>
+          <div><dt>Destino</dt><dd id="detail-recipient">—</dd></div>
+          <div><dt>Saldo posterior</dt><dd id="detail-balance">—</dd></div>
+          <div><dt>Estado</dt><dd id="detail-status">—</dd></div>
+        </dl>
+        <form id="detail-categorize-form" class="detail-categorize">
+          <label class="field-label">Cambiar categoría
+            <input id="detail-category-input" list="detail-category-options" maxlength="80" placeholder="Ej: Mama, Reembolso, Sueldo…">
+            <datalist id="detail-category-options"></datalist>
+          </label>
+          <label class="detail-apply-similar"><input id="detail-apply-similar" type="checkbox" checked> Aplicar también a los demás movimientos de la misma persona o comercio</label>
+          <div id="detail-categorize-error" class="form-error" hidden></div>
+          <button class="button button-secondary button-full" type="submit">Guardar categoría</button>
+        </form>
+      </div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="https://js.fintoc.com/v1/" defer></script>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

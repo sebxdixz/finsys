@@ -1,0 +1,96 @@
+name: ${COMPOSE_PROJECT_NAME:-finsys-dashboard}
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-finsys}
+      POSTGRES_USER: ${POSTGRES_USER:-finsys}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${APP_ENCRYPTION_KEY:-${N8N_ENCRYPTION_KEY}}}
+      TZ: ${TZ:-America/Santiago}
+    volumes:
+      - finsys_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-finsys} -d ${POSTGRES_DB:-finsys}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - finsys
+
+  web:
+    build:
+      context: ./dashboard
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      TZ: ${TZ:-America/Santiago}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-finsys}:${POSTGRES_PASSWORD:-${APP_ENCRYPTION_KEY:-${N8N_ENCRYPTION_KEY}}}@db:5432/${POSTGRES_DB:-finsys}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-${N8N_ENCRYPTION_KEY}}
+      SYNC_START_DATE: ${SYNC_START_DATE:-2024-01-01}
+      FINTOC_HISTORY_START_DATE: ${FINTOC_HISTORY_START_DATE:-2024-01-01}
+      SYNC_CRON: ${SYNC_CRON:-0 6 * * *}
+      FINTOC_HEALTH_CRON: ${FINTOC_HEALTH_CRON:-15 * * * *}
+      FINTOC_STALE_HOURS: ${FINTOC_STALE_HOURS:-24}
+      FINTOC_ALERT_REPEAT_HOURS: ${FINTOC_ALERT_REPEAT_HOURS:-72}
+      PAYMENT_CRON: ${PAYMENT_CRON:-*/15 * * * *}
+      FINTOC_WEBHOOK_SECRET: ${FINTOC_WEBHOOK_SECRET:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    ports:
+      - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-3001}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - finsys
+    stop_grace_period: 20s
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-finsys}
+      PGUSER: ${POSTGRES_USER:-finsys}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-${APP_ENCRYPTION_KEY:-${N8N_ENCRYPTION_KEY}}}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+      TZ: ${TZ:-America/Santiago}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        while true; do
+          stamp=$$(date +%Y%m%d-%H%M%S)
+          temporary="/backups/.finsys-$${stamp}.dump.tmp"
+          rm -f "$${temporary}"
+          pg_dump --format=custom --file="$${temporary}"
+          mv "$${temporary}" "/backups/finsys-$${stamp}.dump"
+          find /backups -type f -size 0 -delete
+          find /backups -type f -name 'finsys-*.dump' -mtime +$${BACKUP_RETENTION_DAYS} -delete
+          sleep "$${BACKUP_INTERVAL_SECONDS}"
+        done
+    volumes:
+      - finsys_backups:/backups
+    networks:
+      - finsys
+
+volumes:
+  finsys_pg_data:
+  finsys_backups:
+
+networks:
+  finsys:
+    driver: bridge

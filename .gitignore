@@ -1,0 +1,17 @@
+# Secretos locales
+.env
+.env.*
+!.env.dashboard.example
+
+# Archivos temporales y del sistema
+*.log
+*.tmp
+*.dump
+backups/
+node_modules/
+.DS_Store
+Thumbs.db
+
+.idea/
+.vscode/
+.claude/
