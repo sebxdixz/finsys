@@ -60,6 +60,9 @@ a Internet sin HTTPS y autenticación.
 - Detalle mensual de ingresos, gastos, resultado y cantidad de movimientos.
 - Plan del próximo sueldo con gasto promedio, meta de ahorro editable, ahorro
   sugerido y límite de gasto.
+- Mes financiero configurable: puede comenzar el día 1 o con el sueldo del
+  antepenúltimo día hábil. El calendario considera feriados de Chile, usa el abono
+  observado por Fintoc cuando existe y estima la fecha siguiente cuando aún no llega.
 - Presupuesto "Estilo de Vida" por ciclo: monto configurable en Perfil y Metas;
   la tarjeta del resumen muestra cuánto queda, el día del ciclo y si el ritmo de
   gasto va adelantado o atrasado. La categoría `Aporte familiar` no descuenta de

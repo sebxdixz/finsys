@@ -2,7 +2,14 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { shiftMonth, planTotals, budgetPace } = require('../src/financial-math');
+const {
+  shiftMonth,
+  thirdToLastBusinessDay,
+  financialMonthCycle,
+  currentFinancialCycle,
+  planTotals,
+  budgetPace,
+} = require('../src/financial-math');
 
 test('shiftMonth cruza años sin perder el formato', () => {
   assert.equal(shiftMonth('2026-12', 1), '2027-01');
@@ -31,4 +38,33 @@ test('budgetPace compara únicamente el ciclo vigente', () => {
     expectedSpent: 213_000,
     paceDelta: 13_000,
   });
+});
+
+test('antepenúltimo día hábil excluye fines de semana y feriados chilenos', () => {
+  assert.equal(thirdToLastBusinessDay('2026-06'), '2026-06-26');
+  assert.equal(thirdToLastBusinessDay('2026-06', ['2026-06-29']), '2026-06-25');
+  assert.equal(thirdToLastBusinessDay('2026-07', ['2026-07-16']), '2026-07-29');
+});
+
+test('mes financiero usa sueldo observado y predice el pago siguiente', () => {
+  const cycle = financialMonthCycle('2026-07', ['2026-06-29', '2026-07-16'], [
+    '2026-06-24',
+  ]);
+  assert.deepEqual(cycle, {
+    month: '2026-07',
+    start: '2026-06-24',
+    end: '2026-07-28',
+    nextPayDate: '2026-07-29',
+    startSource: 'observed',
+    nextPayDateSource: 'estimated',
+    cycleLengthDays: 35,
+  });
+});
+
+test('el antepenúltimo día hábil abre el mes financiero siguiente', () => {
+  assert.equal(currentFinancialCycle('2026-07-28', ['2026-07-16']).month, '2026-07');
+  const august = currentFinancialCycle('2026-07-29', ['2026-07-16']);
+  assert.equal(august.month, '2026-08');
+  assert.equal(august.start, '2026-07-29');
+  assert.equal(august.dayOfCycle, 1);
 });

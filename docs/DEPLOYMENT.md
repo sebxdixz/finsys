@@ -13,7 +13,8 @@ credenciales Fintoc. Así no se mezclan datos ni tokens bancarios.
 | Node.js | `node:22-alpine` | Backend HTTP, interfaz y tareas programadas. |
 | PostgreSQL | `postgres:16-alpine` | Movimientos, reglas, planes y configuración cifrada. |
 | `pg` | `^8.13.1` | Cliente PostgreSQL del backend. |
-| `node-cron` | `^3.0.3` | Sincronización, salud bancaria y agenda de pagos. |
+| `node-cron` | `4.6.0` | Sincronización, salud bancaria y agenda de pagos. |
+| `date-holidays` | `3.33.0` | Calendario de feriados de Chile para ciclos de sueldo. |
 | Fintoc Widget | `https://js.fintoc.com` | Autenticación bancaria y reconexión en el navegador. |
 | Fintoc API | servicio externo | Links, cuentas, movimientos, refresco y pagos habilitados. |
 

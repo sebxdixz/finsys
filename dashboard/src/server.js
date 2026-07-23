@@ -5,7 +5,16 @@ const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
 const { Pool } = require('pg');
 const cron = require('node-cron');
-const { shiftMonth, planTotals, budgetPace } = require('./financial-math');
+const Holidays = require('date-holidays');
+const {
+  shiftMonth,
+  shiftDate,
+  daysBetween,
+  financialMonthCycle,
+  currentFinancialCycle,
+  planTotals,
+  budgetPace,
+} = require('./financial-math');
 
 const PORT = Number(process.env.PORT || 3000);
 const TIMEZONE = process.env.TZ || 'America/Santiago';
@@ -22,6 +31,7 @@ const MIGRATIONS_DIR = path.join(__dirname, '..', 'db', 'migrations');
 const FINT0C_API = 'https://api.fintoc.com/v1';
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
+const chileHolidays = new Holidays('CL');
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -109,6 +119,111 @@ const TRANSPORT_PURPOSES = new Set(['transport', 'savings_transport']);
 function accountPurpose(value, fallback = 'general') {
   const purpose = String(value || '').trim();
   return ACCOUNT_PURPOSES.has(purpose) ? purpose : fallback;
+}
+
+function todayInTimezone() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: TIMEZONE });
+}
+
+function chileHolidayDates(fromYear, toYear = fromYear) {
+  const dates = new Set();
+  for (let year = fromYear; year <= toYear; year += 1) {
+    chileHolidays.getHolidays(year)
+      .filter((holiday) => ['public', 'bank'].includes(holiday.type))
+      .forEach((holiday) => dates.add(holiday.date.slice(0, 10)));
+  }
+  return dates;
+}
+
+function holidayDatesForMonths(fromMonth, toMonth = fromMonth) {
+  const fromYear = Number(String(fromMonth).slice(0, 4));
+  const toYear = Number(String(toMonth).slice(0, 4));
+  return chileHolidayDates(fromYear - 1, toYear + 1);
+}
+
+function normalizeObservedSalaryDates(rows) {
+  const cycleDates = [];
+  for (const row of rows) {
+    const salaryDate = typeof row === 'string' ? row : row.salary_date;
+    const previous = cycleDates[cycleDates.length - 1];
+    if (!previous
+        || (new Date(`${salaryDate}T12:00:00Z`) - new Date(`${previous}T12:00:00Z`)) / 86400000 >= 15) {
+      cycleDates.push(salaryDate);
+    }
+  }
+  return cycleDates;
+}
+
+async function getObservedSalaryDates() {
+  const result = await pool.query(
+    `SELECT DISTINCT TO_CHAR(m.post_date::date, 'YYYY-MM-DD') AS salary_date
+     FROM movements m JOIN accounts a ON a.id=m.account_id
+     WHERE m.category='Sueldo' AND m.amount>0 AND m.post_date::date >= $1::date
+       AND a.purpose<>'excluded'
+     ORDER BY salary_date ASC`,
+    [SYNC_START_DATE],
+  );
+  return normalizeObservedSalaryDates(result.rows);
+}
+
+function cycleForMonth(month, holidayDates, observedSalaryDates, paydayRule) {
+  if (paydayRule === 'calendar_month') {
+    const start = `${month}-01`;
+    const nextPayDate = `${shiftMonth(month, 1)}-01`;
+    return {
+      month,
+      start,
+      end: shiftDate(nextPayDate, -1),
+      nextPayDate,
+      startSource: 'calendar',
+      nextPayDateSource: 'calendar',
+      cycleLengthDays: daysBetween(start, nextPayDate),
+    };
+  }
+  return financialMonthCycle(month, holidayDates, observedSalaryDates);
+}
+
+function currentCycleForRule(asOf, holidayDates, observedSalaryDates, paydayRule) {
+  if (paydayRule === 'calendar_month') {
+    const cycle = cycleForMonth(asOf.slice(0, 7), holidayDates, observedSalaryDates, paydayRule);
+    return { ...cycle, dayOfCycle: daysBetween(cycle.start, asOf) + 1 };
+  }
+  return currentFinancialCycle(asOf, holidayDates, observedSalaryDates);
+}
+
+function salaryCalendarForRule(asOf, observedSalaryDates = [], paydayRule = 'third_last_business_day') {
+  const holidayDates = holidayDatesForMonths(shiftMonth(asOf.slice(0, 7), -4), shiftMonth(asOf.slice(0, 7), 2));
+  const current = currentCycleForRule(asOf, holidayDates, observedSalaryDates, paydayRule);
+  const last = cycleForMonth(shiftMonth(current.month, -1), holidayDates, observedSalaryDates, paydayRule);
+  const twoMonthsAgo = cycleForMonth(shiftMonth(current.month, -2), holidayDates, observedSalaryDates, paydayRule);
+  return {
+    rule: paydayRule,
+    current: { ...current, from: current.start, to: asOf },
+    last: { ...last, from: last.start, to: last.end },
+    threeMonths: { from: twoMonthsAgo.start, to: asOf },
+  };
+}
+
+function financialCycles(fromMonth, toMonth, observedSalaryDates = [], paydayRule = 'third_last_business_day') {
+  const holidayDates = holidayDatesForMonths(shiftMonth(fromMonth, -1), toMonth);
+  const cycles = [];
+  for (let month = fromMonth; month <= toMonth; month = shiftMonth(month, 1)) {
+    cycles.push(cycleForMonth(month, holidayDates, observedSalaryDates, paydayRule));
+  }
+  return cycles;
+}
+
+function cyclesCte(cycles) {
+  const values = [];
+  const rows = cycles.map((cycle) => {
+    const offset = values.length;
+    values.push(cycle.month, cycle.start, cycle.nextPayDate);
+    return `($${offset + 1}::text,$${offset + 2}::date,$${offset + 3}::date)`;
+  });
+  return {
+    sql: `cycles(month,start_date,next_start) AS (VALUES ${rows.join(',')})`,
+    values,
+  };
 }
 
 function encrypt(value) {
@@ -220,8 +335,11 @@ async function getFintocConnections() {
   return result.rows.map((row) => ({ ...row, linkToken: decrypt(row.link_token_encrypted) }));
 }
 
-async function setFinancialPlan(expectedSalary, targetPercent, housing = 'padres', vehicle = 'transporte', dependents = 'sin_cargas', lifestyleBudget = 0) {
-  const encrypted = encrypt(JSON.stringify({ expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget }));
+async function setFinancialPlan(expectedSalary, targetPercent, housing = 'padres', vehicle = 'transporte',
+  dependents = 'sin_cargas', lifestyleBudget = 0, paydayRule = 'third_last_business_day') {
+  const encrypted = encrypt(JSON.stringify({
+    expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget, paydayRule,
+  }));
   await pool.query(
     `INSERT INTO app_settings (key, encrypted_value, updated_at)
      VALUES ('financial_plan', $1, NOW())
@@ -231,7 +349,15 @@ async function setFinancialPlan(expectedSalary, targetPercent, housing = 'padres
 }
 
 async function getFinancialPlan() {
-  const fallback = { expectedSalary: 0, targetPercent: 25, housing: 'padres', vehicle: 'transporte', dependents: 'sin_cargas', lifestyleBudget: 0 };
+  const fallback = {
+    expectedSalary: 0,
+    targetPercent: 25,
+    housing: 'padres',
+    vehicle: 'transporte',
+    dependents: 'sin_cargas',
+    lifestyleBudget: 0,
+    paydayRule: 'third_last_business_day',
+  };
   const result = await pool.query(`SELECT encrypted_value FROM app_settings WHERE key='financial_plan'`);
   if (!result.rowCount) return fallback;
   try {
@@ -243,6 +369,7 @@ async function getFinancialPlan() {
       vehicle: data.vehicle || 'transporte',
       dependents: data.dependents || 'sin_cargas',
       lifestyleBudget: Math.max(Number(data.lifestyleBudget) || 0, 0),
+      paydayRule: data.paydayRule === 'calendar_month' ? 'calendar_month' : 'third_last_business_day',
     };
   } catch {
     return fallback;
@@ -831,13 +958,9 @@ const DIGEST_EXPENSE_FILTER = `
 
 async function sendDailyDigest() {
   const clp = (value) => `$${Math.round(Math.abs(value)).toLocaleString('es-CL')}`;
-  const [plan, cycleStartResult, yesterdayResult, topWeekResult, pendingResult] = await Promise.all([
+  const [plan, observedSalaryDates, yesterdayResult, topWeekResult, pendingResult] = await Promise.all([
     getFinancialPlan(),
-    pool.query(
-      `SELECT MAX(post_date::date)::text AS cycle_start FROM movements
-       WHERE category='Sueldo' AND amount > 0 AND post_date::date >= $1`,
-      [SYNC_START_DATE],
-    ),
+    getObservedSalaryDates(),
     pool.query(
       `WITH card_start AS (
          SELECT MIN(m2.post_date) AS started_at FROM movements m2
@@ -859,7 +982,8 @@ async function sendDailyDigest() {
        ORDER BY ABS(m.amount) DESC LIMIT 3`,
     ),
     pool.query(
-      `SELECT COUNT(*)::int AS count FROM movements WHERE needs_review=TRUE AND post_date >= $1`,
+      `SELECT COUNT(*)::int AS count FROM movements m JOIN accounts a ON a.id=m.account_id
+       WHERE m.needs_review=TRUE AND m.post_date >= $1 AND a.purpose<>'excluded'`,
       [SYNC_START_DATE],
     ),
   ]);
@@ -877,26 +1001,15 @@ async function sendDailyDigest() {
     });
   }
 
-  const cycleStart = cycleStartResult.rows[0]?.cycle_start;
-  if (plan.lifestyleBudget > 0 && cycleStart) {
-    const spentResult = await pool.query(
-      `WITH card_start AS (
-         SELECT MIN(m2.post_date) AS started_at FROM movements m2
-         JOIN accounts a2 ON a2.id=m2.account_id WHERE a2.type='credit_card'
-       )
-       SELECT COALESCE(ABS(SUM(m.amount)),0)::float8 AS total
-       FROM movements m JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
-       WHERE m.post_date::date >= $1::date AND ${DIGEST_EXPENSE_FILTER}`,
-      [cycleStart],
-    );
-    const spent = Number(spentResult.rows[0].total);
-    const remaining = plan.lifestyleBudget - spent;
-    const dayOfCycle = Math.min(Math.floor((Date.now() - new Date(cycleStart)) / 86400000) + 1, 30);
-    const paceDelta = Math.round(plan.lifestyleBudget * (dayOfCycle / 30) - spent);
-    lines.push('', `💰 Presupuesto para vivir: *${remaining >= 0 ? clp(remaining) : `−${clp(remaining)}`}* restante (día ${dayOfCycle} de 30)`);
-    lines.push(paceDelta >= 0
-      ? `✅ Vas ${clp(paceDelta)} bajo el ritmo del presupuesto.`
-      : `⚠️ Vas ${clp(paceDelta)} sobre el ritmo del presupuesto.`);
+  const budget = await buildBudgetStatus(
+    plan.lifestyleBudget, todayInTimezone(), observedSalaryDates, plan.paydayRule,
+  );
+  if (budget) {
+    lines.push('', `💰 Presupuesto para vivir: *${budget.remaining >= 0 ? clp(budget.remaining) : `−${clp(budget.remaining)}`}* restante (día ${budget.dayOfCycle} de ${budget.cycleLengthDays})`);
+    lines.push(budget.paceDelta >= 0
+      ? `✅ Vas ${clp(budget.paceDelta)} bajo el ritmo del presupuesto.`
+      : `⚠️ Vas ${clp(budget.paceDelta)} sobre el ritmo del presupuesto.`);
+    lines.push(`📅 Próximo sueldo estimado: ${budget.nextPayDate}.`);
   }
 
   const pendingCount = pendingResult.rows[0].count;
@@ -1059,12 +1172,28 @@ async function readJson(req) {
 }
 
 async function summaryApi(url, res) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayInTimezone();
   const requestedFrom = dateParam(url.searchParams.get('from'), SYNC_START_DATE);
   const from = requestedFrom < SYNC_START_DATE ? SYNC_START_DATE : requestedFrom;
   const to = dateParam(url.searchParams.get('to'), today);
   const view = ['current', 'last', '3months', 'all', 'custom'].includes(url.searchParams.get('view'))
     ? url.searchParams.get('view') : 'all';
+  const [observedSalaryDates, plan] = await Promise.all([
+    getObservedSalaryDates(), getFinancialPlan(),
+  ]);
+  const rangeHolidays = holidayDatesForMonths(shiftMonth(from.slice(0, 7), -1), to.slice(0, 7));
+  const firstFinancialMonth = currentCycleForRule(
+    from, rangeHolidays, observedSalaryDates, plan.paydayRule,
+  ).month;
+  const lastFinancialMonth = currentCycleForRule(
+    to, rangeHolidays, observedSalaryDates, plan.paydayRule,
+  ).month;
+  const monthlyCycles = financialCycles(
+    firstFinancialMonth, lastFinancialMonth, observedSalaryDates, plan.paydayRule,
+  );
+  const monthlyCycleCte = cyclesCte(monthlyCycles);
+  const monthlyFromParam = monthlyCycleCte.values.length + 1;
+  const monthlyToParam = monthlyCycleCte.values.length + 2;
   const [totals, categories, monthly, allTimeTotals, coverage, topLeakMerchants, savingsFlow] = await Promise.all([
     pool.query(
       `WITH card_start AS (
@@ -1100,11 +1229,11 @@ async function summaryApi(url, res) {
       [from, to],
     ),
     pool.query(
-      `WITH card_start AS (
+      `WITH ${monthlyCycleCte.sql}, card_start AS (
          SELECT MIN(m2.post_date) AS started_at FROM movements m2
          JOIN accounts a2 ON a2.id=m2.account_id WHERE a2.type='credit_card'
        )
-       SELECT TO_CHAR(DATE_TRUNC('month', m.post_date), 'YYYY-MM') AS month,
+       SELECT c.month,
         SUM(CASE WHEN m.amount > 0 AND a.purpose NOT IN ('savings','savings_transport','excluded') AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)::float8 AS income,
         ABS(SUM(CASE WHEN m.amount < 0 AND NOT (
           card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
@@ -1113,10 +1242,13 @@ async function summaryApi(url, res) {
           card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
           AND m.post_date >= card_start.started_at) AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)))::float8 AS net,
         COUNT(*)::int AS movement_count
-       FROM movements m JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
-       WHERE m.post_date::date BETWEEN $1 AND $2 AND a.purpose<>'excluded'
-       GROUP BY DATE_TRUNC('month', m.post_date) ORDER BY DATE_TRUNC('month', m.post_date)`,
-      [from, to],
+       FROM cycles c
+       JOIN movements m ON m.post_date::date >= c.start_date AND m.post_date::date < c.next_start
+       JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
+       WHERE m.post_date::date BETWEEN $${monthlyFromParam}::date AND $${monthlyToParam}::date
+         AND a.purpose<>'excluded'
+       GROUP BY c.month ORDER BY c.month`,
+      [...monthlyCycleCte.values, from, to],
     ),
     pool.query(
       `WITH card_start AS (
@@ -1186,8 +1318,9 @@ async function summaryApi(url, res) {
   const savedThisCycle = Math.max(deposits - savingsOutflows, 0);
   const availableToSave = Math.max(Number(totals.rows[0]?.net || 0) - savedThisCycle, 0);
 
-  const plan = await getFinancialPlan();
-  const budget = await buildBudgetStatus(plan.lifestyleBudget, today);
+  const budget = await buildBudgetStatus(
+    plan.lifestyleBudget, to, observedSalaryDates, plan.paydayRule,
+  );
 
   sendJson(res, 200, {
     from,
@@ -1206,17 +1339,11 @@ async function summaryApi(url, res) {
   });
 }
 
-async function buildBudgetStatus(lifestyleBudget, asOf) {
+async function buildBudgetStatus(lifestyleBudget, asOf, observedSalaryDates = [],
+  paydayRule = 'third_last_business_day') {
   if (!lifestyleBudget || lifestyleBudget <= 0) return null;
-  const cycle = await pool.query(
-    `SELECT COALESCE(
-       (SELECT MAX(post_date::date) FROM movements
-        WHERE category='Sueldo' AND amount>0 AND post_date::date <= $1::date),
-       DATE_TRUNC('month',$1::date)::date
-     )::text AS cycle_start`,
-    [asOf],
-  );
-  const cycleStart = cycle.rows[0].cycle_start;
+  const calendar = salaryCalendarForRule(asOf, observedSalaryDates, paydayRule).current;
+  const cycleStart = calendar.start < SYNC_START_DATE ? SYNC_START_DATE : calendar.start;
   const spentResult = await pool.query(
     `WITH card_start AS (
        SELECT MIN(m2.post_date) AS started_at FROM movements m2
@@ -1233,14 +1360,15 @@ async function buildBudgetStatus(lifestyleBudget, asOf) {
     [cycleStart, asOf],
   );
   const spent = Number(spentResult.rows[0].spent || 0);
-  const cycleLengthDays = 30;
-  const dayOfCycle = Math.min(
-    Math.max(Math.floor((new Date(`${asOf}T12:00:00Z`) - new Date(`${cycleStart}T12:00:00Z`)) / 86400000) + 1, 1),
-    cycleLengthDays,
-  );
+  const cycleLengthDays = calendar.cycleLengthDays;
+  const dayOfCycle = calendar.dayOfCycle;
   return {
     ...budgetPace(lifestyleBudget, spent, dayOfCycle, cycleLengthDays),
     cycleStart,
+    cycleEnd: calendar.end,
+    financialMonth: calendar.month,
+    nextPayDate: calendar.nextPayDate,
+    nextPayDateSource: calendar.nextPayDateSource,
   };
 }
 
@@ -1252,59 +1380,82 @@ const INVESTMENT_CATEGORIES = ['Inversiones'];
 async function cashflowApi(url, res) {
   const monthsBack = Math.min(Math.max(Number(url.searchParams.get('months')) || 6, 1), 24);
   const futureMonths = Math.min(Math.max(Number(url.searchParams.get('future')) || 6, 0), 12);
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: TIMEZONE });
-  const currentMonth = today.slice(0, 7);
+  const today = todayInTimezone();
+  const [observedSalaryDates, financialPlan] = await Promise.all([
+    getObservedSalaryDates(), getFinancialPlan(),
+  ]);
+  const currentSalaryCalendar = salaryCalendarForRule(
+    today, observedSalaryDates, financialPlan.paydayRule,
+  );
+  const currentMonth = currentSalaryCalendar.current.month;
   const requestedFromMonth = shiftMonth(currentMonth, -(monthsBack - 1));
-  const analysisStartMonth = SYNC_START_DATE.slice(0, 7);
+  const analysisHolidays = holidayDatesForMonths(shiftMonth(SYNC_START_DATE.slice(0, 7), -1), currentMonth);
+  const analysisStartMonth = currentCycleForRule(
+    SYNC_START_DATE, analysisHolidays, observedSalaryDates, financialPlan.paydayRule,
+  ).month;
   const fromMonth = requestedFromMonth < analysisStartMonth ? analysisStartMonth : requestedFromMonth;
   const [currentYear, currentMonthNumber] = currentMonth.split('-').map(Number);
   const [fromYear, fromMonthNumber] = fromMonth.split('-').map(Number);
   const historicalMonths = ((currentYear - fromYear) * 12) + currentMonthNumber - fromMonthNumber + 1;
-  const untilMonth = shiftMonth(currentMonth, futureMonths + 1);
-  const from = fromMonth === analysisStartMonth ? SYNC_START_DATE : `${fromMonth}-01`;
-  const until = `${untilMonth}-01`;
+  const lastMonth = shiftMonth(currentMonth, futureMonths);
+  const cycles = financialCycles(
+    fromMonth, lastMonth, observedSalaryDates, financialPlan.paydayRule,
+  );
+  const cycleByMonth = new Map(cycles.map((cycle) => [cycle.month, cycle]));
+  const cycleCte = cyclesCte(cycles);
+  const analysisStartParam = cycleCte.values.length + 1;
+  const planUntilMonth = shiftMonth(lastMonth, 1);
 
-  const [incomeRows, expenseRows, savingsRows, planRows, financialPlan, savingsBalance] = await Promise.all([
+  const [incomeRows, expenseRows, savingsRows, planRows, savingsBalance] = await Promise.all([
     pool.query(
-      `SELECT TO_CHAR(DATE_TRUNC('month', m.post_date),'YYYY-MM') AS month,
+      `WITH ${cycleCte.sql}
+       SELECT c.month,
          COALESCE(SUM(CASE WHEN a.purpose NOT IN ('savings','savings_transport','excluded')
            AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias')
            THEN m.amount ELSE 0 END),0)::float8 AS income,
          COALESCE(SUM(CASE WHEN m.category='Sueldo' THEN m.amount ELSE 0 END),0)::float8 AS salary
-       FROM movements m JOIN accounts a ON a.id=m.account_id
-       WHERE m.amount > 0 AND m.post_date >= $1::date AND m.post_date < $2::date
-       GROUP BY 1`,
-      [from, until],
+       FROM cycles c
+       JOIN movements m ON m.post_date::date >= c.start_date AND m.post_date::date < c.next_start
+       JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount>0 AND m.post_date::date >= $${analysisStartParam}::date
+       GROUP BY c.month`,
+      [...cycleCte.values, SYNC_START_DATE],
     ),
     pool.query(
-      `SELECT TO_CHAR(DATE_TRUNC('month', m.post_date),'YYYY-MM') AS month,
+      `WITH ${cycleCte.sql}
+       SELECT c.month,
          m.category, ABS(SUM(m.amount))::float8 AS total
-       FROM movements m JOIN accounts a ON a.id=m.account_id
-       WHERE m.amount < 0 AND m.post_date >= $1::date AND m.post_date < $2::date
+       FROM cycles c
+       JOIN movements m ON m.post_date::date >= c.start_date AND m.post_date::date < c.next_start
+       JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount<0 AND m.post_date::date >= $${analysisStartParam}::date
          AND a.purpose<>'excluded'
          AND a.type<>'credit_card'
          AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias')
-       GROUP BY 1, 2`,
-      [from, until],
+       GROUP BY c.month, m.category`,
+      [...cycleCte.values, SYNC_START_DATE],
     ),
     pool.query(
-      `SELECT TO_CHAR(DATE_TRUNC('month', m.post_date),'YYYY-MM') AS month,
+      `WITH ${cycleCte.sql}
+       SELECT c.month,
          COALESCE(SUM(CASE WHEN m.amount>0 THEN m.amount ELSE 0 END),0)::float8 AS deposits,
          COALESCE(ABS(SUM(CASE WHEN m.amount<0 AND m.category IN ('Ahorro','Transferencia entre cuentas propias')
            THEN m.amount ELSE 0 END)),0)::float8 AS withdrawals
-       FROM movements m JOIN accounts a ON a.id=m.account_id
-       WHERE a.purpose IN ('savings','savings_transport') AND m.post_date >= $1::date AND m.post_date < $2::date
-       GROUP BY 1`,
-      [from, until],
+       FROM cycles c
+       JOIN movements m ON m.post_date::date >= c.start_date AND m.post_date::date < c.next_start
+       JOIN accounts a ON a.id=m.account_id
+       WHERE a.purpose IN ('savings','savings_transport')
+         AND m.post_date::date >= $${analysisStartParam}::date
+       GROUP BY c.month`,
+      [...cycleCte.values, SYNC_START_DATE],
     ),
     pool.query(
       `SELECT TO_CHAR(month,'YYYY-MM') AS month, expected_salary::float8, other_income::float8,
         fixed_commitments::float8, variable_budget::float8, card_payment::float8,
         savings_target::float8, planned_purchases::float8, purchase_notes
        FROM monthly_cashflow_plans WHERE month >= $1::date AND month < $2::date`,
-      [from, until],
+      [`${fromMonth}-01`, `${planUntilMonth}-01`],
     ),
-    getFinancialPlan(),
     pool.query(
       `SELECT COALESCE(SUM(current_balance),0)::float8 AS balance
        FROM accounts WHERE purpose IN ('savings','savings_transport') AND removed_from_link=FALSE`,
@@ -1346,6 +1497,7 @@ async function cashflowApi(url, res) {
   const months = [];
   for (let offset = 0; offset < historicalMonths + futureMonths; offset += 1) {
     const month = shiftMonth(fromMonth, offset);
+    const monthCycle = cycleByMonth.get(month);
     const categories = expensesByMonth.get(month) || [];
     const fixedItems = categories.filter((row) => FIXED_EXPENSE_CATEGORIES.includes(row.category));
     const investmentItems = categories.filter((row) => INVESTMENT_CATEGORIES.includes(row.category));
@@ -1389,6 +1541,8 @@ async function cashflowApi(url, res) {
     Object.assign(plan, planTotals(plan));
     months.push({
       month,
+      cycleStart: monthCycle?.start || null,
+      cycleEnd: monthCycle?.end || null,
       income,
       salary: Math.round(Number(incomeRow?.salary || 0)),
       fixed: { total: fixed, items: fixedItems.sort((a, b) => b.total - a.total) },
@@ -1413,6 +1567,10 @@ async function cashflowApi(url, res) {
     analysisStartDate: SYNC_START_DATE,
     partialMonth: currentMonth,
     currentMonth,
+    salaryCalendar: currentSalaryCalendar,
+    cycleRule: financialPlan.paydayRule === 'calendar_month'
+      ? 'Mes calendario, desde el día 1.'
+      : 'Antepenúltimo día hábil de Chile; el abono observado tiene prioridad.',
     savingsBalance: Math.round(Number(savingsBalance.rows[0].balance || 0)),
     suggested,
     focus: focus ? {
@@ -1481,31 +1639,39 @@ async function saveCashflowPlanApi(req, res) {
 }
 
 async function planData() {
-  const [plan, history] = await Promise.all([
-    getFinancialPlan(),
-    pool.query(
-      `WITH card_start AS (
+  const today = todayInTimezone();
+  const [observedSalaryDates, plan] = await Promise.all([
+    getObservedSalaryDates(), getFinancialPlan(),
+  ]);
+  const currentMonth = salaryCalendarForRule(
+    today, observedSalaryDates, plan.paydayRule,
+  ).current.month;
+  const completedCycles = financialCycles(
+    shiftMonth(currentMonth, -3), shiftMonth(currentMonth, -1), observedSalaryDates, plan.paydayRule,
+  );
+  const completedCycleCte = cyclesCte(completedCycles);
+  const analysisStartParam = completedCycleCte.values.length + 1;
+  const history = await pool.query(
+      `WITH ${completedCycleCte.sql}, card_start AS (
          SELECT MIN(m2.post_date) AS started_at FROM movements m2
          JOIN accounts a2 ON a2.id=m2.account_id WHERE a2.type='credit_card'
        )
        SELECT COALESCE(AVG(expenses),0)::float8 AS average_expenses,
         COUNT(*)::int AS months_analyzed
        FROM (
-         SELECT DATE_TRUNC('month', m.post_date) AS month,
+         SELECT c.month,
            ABS(SUM(CASE WHEN m.amount < 0 AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') AND NOT (
              card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito'
              AND a.type<>'credit_card' AND m.post_date >= card_start.started_at)
              THEN m.amount ELSE 0 END)) AS expenses
-         FROM movements m JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
-         WHERE m.post_date::date >= $1::date AND a.purpose<>'excluded'
-           AND m.post_date < DATE_TRUNC('month', NOW())
-         GROUP BY DATE_TRUNC('month', m.post_date)
-         ORDER BY month DESC
-         LIMIT 3
+         FROM cycles c
+         JOIN movements m ON m.post_date::date >= c.start_date AND m.post_date::date < c.next_start
+         JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
+         WHERE m.post_date::date >= $${analysisStartParam}::date AND a.purpose<>'excluded'
+         GROUP BY c.month
        ) recent_months`,
-      [SYNC_START_DATE],
-    ),
-  ]);
+      [...completedCycleCte.values, SYNC_START_DATE],
+    );
   const expectedSalary = Math.max(Number(plan.expectedSalary) || 0, 0);
   const targetPercent = Math.min(Math.max(Number(plan.targetPercent) || 25, 1), 90);
   const housing = plan.housing || 'padres';
@@ -1542,6 +1708,7 @@ async function planData() {
     housing,
     vehicle,
     dependents,
+    paydayRule: plan.paydayRule,
     lifestyleBudget: plan.lifestyleBudget || 0,
     estimatedFixedExpenses,
     averageExpenses,
@@ -1564,6 +1731,8 @@ async function savePlanApi(req, res) {
   const housing = String(body.housing || 'padres');
   const vehicle = String(body.vehicle || 'transporte');
   const dependents = String(body.dependents || 'sin_cargas');
+  const paydayRule = body.paydayRule === 'calendar_month'
+    ? 'calendar_month' : 'third_last_business_day';
 
   if (!Number.isFinite(expectedSalary) || expectedSalary <= 0 || expectedSalary > 1_000_000_000) {
     const error = new Error('Ingresa un sueldo líquido válido mayor a cero.');
@@ -1581,7 +1750,9 @@ async function savePlanApi(req, res) {
     error.statusCode = 400;
     throw error;
   }
-  await setFinancialPlan(expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget);
+  await setFinancialPlan(
+    expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget, paydayRule,
+  );
   sendJson(res, 200, await planData());
 }
 
@@ -1598,6 +1769,13 @@ function nextDayOfMonth(day) {
 }
 
 async function cardsDashboardApi(res) {
+  const today = todayInTimezone();
+  const [observedSalaryDates, financialPlan] = await Promise.all([
+    getObservedSalaryDates(), getFinancialPlan(),
+  ]);
+  const currentCycle = salaryCalendarForRule(
+    today, observedSalaryDates, financialPlan.paydayRule,
+  ).current;
   const [cards, fintocCards, transactions, connectedProducts] = await Promise.all([
     pool.query(
       `SELECT c.id, c.account_id, c.name, c.institution_name, c.last4,
@@ -1605,8 +1783,8 @@ async function cardsDashboardApi(res) {
         c.data_source, c.last_imported_at, c.statement_balance::float8, c.statement_due_date,
         r.name AS payment_recipient_name,
         COALESCE(ABS(SUM(m.amount) FILTER (
-          WHERE m.post_date >= DATE_TRUNC('month', CURRENT_DATE) AND m.amount<0)),0)::float8 AS month_spending,
-        COUNT(m.id) FILTER (WHERE m.post_date >= DATE_TRUNC('month', CURRENT_DATE))::int AS month_transactions,
+          WHERE m.post_date::date BETWEEN $2::date AND $3::date AND m.amount<0)),0)::float8 AS month_spending,
+        COUNT(m.id) FILTER (WHERE m.post_date::date BETWEEN $2::date AND $3::date)::int AS month_transactions,
         COALESCE(ABS(SUM(m.amount) FILTER (
           WHERE m.post_date::date >= $1::date AND m.amount<0)),0)::float8 AS imported_spending,
         (MIN(m.post_date) FILTER (WHERE m.post_date::date >= $1::date))::date AS history_since,
@@ -1616,7 +1794,7 @@ async function cardsDashboardApi(res) {
        LEFT JOIN movements m ON m.account_id=c.account_id
        WHERE c.active=TRUE
        GROUP BY c.id, r.name ORDER BY c.created_at`,
-      [SYNC_START_DATE],
+      [SYNC_START_DATE, currentCycle.start, today],
     ),
     pool.query(`SELECT COUNT(*)::int AS count FROM accounts WHERE type='credit_card' AND source='fintoc'`),
     pool.query(
@@ -1649,6 +1827,11 @@ async function cardsDashboardApi(res) {
       detectedCreditCards: connectedProducts.rows[0].credit_cards,
       detectedProducts: connectedProducts.rows[0].products,
       lastRefreshedAt: connectedProducts.rows[0].last_refreshed_at,
+    },
+    spendingCycle: {
+      month: currentCycle.month,
+      start: currentCycle.start,
+      end: currentCycle.end,
     },
     totals: {
       monthSpending: rows.reduce((sum, card) => sum + Number(card.month_spending), 0),
@@ -2894,7 +3077,7 @@ async function retryPendingExchangeApi(connectionId, res) {
 }
 
 async function configStatusApi(res) {
-  const [credentials, lastRun, reviewCount, salaryDates, connectionHealth] = await Promise.all([
+  const [credentials, lastRun, reviewCount, observedSalaryDates, financialPlan, connectionHealth] = await Promise.all([
     getCredentials(),
     pool.query(`SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT 1`),
     pool.query(
@@ -2904,13 +3087,8 @@ async function configStatusApi(res) {
        WHERE m.needs_review=TRUE AND m.post_date::date >= $1::date AND a.purpose<>'excluded'`,
       [SYNC_START_DATE],
     ),
-    pool.query(
-      `SELECT DISTINCT TO_CHAR(m.post_date::date, 'YYYY-MM-DD') AS salary_date
-       FROM movements m JOIN accounts a ON a.id = m.account_id
-       WHERE m.category = 'Sueldo' AND m.amount > 0 AND m.post_date::date >= $1
-       ORDER BY salary_date ASC`,
-      [SYNC_START_DATE],
-    ),
+    getObservedSalaryDates(),
+    getFinancialPlan(),
     pool.query(
       `SELECT c.id, c.name, c.institution_id, c.purpose, c.link_status, c.refresh_status,
         c.refresh_capability, c.last_refresh_request_at, c.last_health_error,
@@ -2925,15 +3103,9 @@ async function configStatusApi(res) {
        WHERE c.active=TRUE GROUP BY c.id ORDER BY c.created_at`,
     ),
   ]);
-  // Sueldo y bono pueden llegar con días de diferencia: fechas a menos de 15 días
-  // de la anterior pertenecen al mismo ciclo y no deben abrir uno nuevo.
-  const cycleDates = [];
-  for (const row of salaryDates.rows) {
-    const previous = cycleDates[cycleDates.length - 1];
-    if (!previous || (new Date(row.salary_date) - new Date(previous)) / 86400000 >= 15) {
-      cycleDates.push(row.salary_date);
-    }
-  }
+  const currentSalaryCalendar = salaryCalendarForRule(
+    todayInTimezone(), observedSalaryDates, financialPlan.paydayRule,
+  );
   sendJson(res, 200, {
     configured: Boolean(credentials),
     syncing: Boolean(syncPromise),
@@ -2944,7 +3116,8 @@ async function configStatusApi(res) {
     lastRun: lastRun.rows[0] || null,
     reviewCount: reviewCount.rows[0].count,
     recentReviewCount: reviewCount.rows[0].recent_count,
-    salaryDates: cycleDates,
+    salaryDates: observedSalaryDates,
+    salaryCalendar: currentSalaryCalendar,
     connections: connectionHealth.rows.map((connection) => ({
       ...connection,
       stale_days: connection.stale_days === null ? null : Number(connection.stale_days),

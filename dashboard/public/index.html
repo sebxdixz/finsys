@@ -63,10 +63,11 @@
           <p class="eyebrow">DASHBOARD PERSONAL</p>
           <h2>Tus Finanzas</h2>
           <p class="hero-copy">Visualiza, organiza y optimiza tus gastos.</p>
+          <p id="financial-cycle-note" class="financial-cycle-note">Calculando tu mes financiero…</p>
         </div>
         <div class="hero-right">
           <div class="month-quick-filters">
-            <button class="month-quick-btn active" type="button" data-period="current">Este mes</button>
+            <button class="month-quick-btn active" type="button" data-period="current">Mes financiero</button>
             <button class="month-quick-btn" type="button" data-period="last">Mes anterior</button>
             <button class="month-quick-btn" type="button" data-period="3months">3 meses</button>
             <button class="month-quick-btn" type="button" data-period="all">Todo</button>
@@ -275,7 +276,7 @@
               <tbody id="cashflow-body"></tbody>
             </table>
           </div>
-          <p class="muted cashflow-note">Cada celda muestra <strong>real</strong> y debajo el plan. Los meses futuros parten con una sugerencia calculada desde tu sueldo, meta y últimos tres meses; puedes reemplazarla. El mes actual está incompleto.</p>
+          <p id="cashflow-cycle-note" class="muted cashflow-note">Cada columna respeta el inicio de mes configurado en Perfil y Metas. Cada celda muestra <strong>real</strong> y debajo el plan.</p>
         </section>
       </div>
 
@@ -307,6 +308,14 @@
               Presupuesto "Estilo de Vida" por ciclo
               <input id="lifestyle-budget" type="number" min="0" step="1000" value="0">
               <small>Lo que puedes gastar entre un sueldo y el siguiente, después de inversión, ahorro y aportes. Con 0 la tarjeta de presupuesto se oculta.</small>
+            </label>
+            <label>
+              Inicio del mes financiero
+              <select id="payday-rule" class="select-input">
+                <option value="third_last_business_day" selected>Antepenúltimo día hábil</option>
+                <option value="calendar_month">Día 1 de cada mes</option>
+              </select>
+              <small>La fecha real del sueldo informada por Fintoc corrige automáticamente la estimación.</small>
             </label>
             <label>
               ¿Dónde vives actualmente?
@@ -420,9 +429,9 @@
         </div>
 
         <section class="payment-metrics">
-          <article><span>Gasto del mes</span><strong id="cards-month-spending">$0</strong><small>Compras importadas</small></article>
+          <article><span>Gasto del ciclo</span><strong id="cards-month-spending">$0</strong><small>Compras desde el último sueldo</small></article>
           <article><span>Tarjetas</span><strong id="cards-count">0</strong><small>Activas en FinSys</small></article>
-          <article><span>Compras del mes</span><strong id="cards-transactions">0</strong><small>Transacciones registradas</small></article>
+          <article><span>Compras del ciclo</span><strong id="cards-transactions">0</strong><small>Transacciones registradas</small></article>
           <article><span>Sin duplicar</span><strong>✓</strong><small>El pago bancario se excluye al importar compras</small></article>
         </section>
 

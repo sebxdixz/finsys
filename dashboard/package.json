@@ -11,7 +11,8 @@
     "check": "node --check src/server.js && node --check public/app.js && npm test"
   },
   "dependencies": {
-    "node-cron": "^3.0.3",
+    "date-holidays": "3.33.0",
+    "node-cron": "4.6.0",
     "pg": "^8.13.1"
   },
   "devDependencies": {

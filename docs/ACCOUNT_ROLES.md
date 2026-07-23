@@ -38,6 +38,11 @@ sueldo cuando la descripción indica remuneración o cuando el abono está dentr
 un 15% del sueldo líquido configurado en **Perfil y Metas**. Una corrección manual
 crea una regla reutilizable.
 
+En **Perfil y Metas** también se define cuándo comienza el mes financiero. La
+opción de antepenúltimo día hábil usa fines de semana y feriados públicos de Chile
+para proyectar el pago siguiente. Cuando Fintoc ya informó el sueldo real, esa fecha
+observada reemplaza la estimación y pasa a ser el inicio efectivo del ciclo.
+
 Cuando encuentra un egreso y un abono del mismo monto y fecha entre dos cuentas
 conectadas, los concilia como transferencia propia. Si uno de los extremos es una
 cuenta de ahorro, el movimiento se presenta como ahorro y no infla ingresos o

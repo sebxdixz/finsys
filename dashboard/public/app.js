@@ -14,6 +14,7 @@ const state = {
   cards: null,
   cashflow: null,
   salaryDates: [],
+  salaryCalendar: null,
   analysisStartDate: '2024-01-01',
   connections: [],
   reconnectConnectionId: null,
@@ -168,6 +169,12 @@ function dateLabel(value) {
   if (!value) return '—';
   return new Intl.DateTimeFormat('es-CL', { day: '2-digit', month: 'short', year: 'numeric' })
     .format(new Date(value));
+}
+
+function dateOnlyLabel(value) {
+  if (!value) return '—';
+  return new Intl.DateTimeFormat('es-CL', { day: '2-digit', month: 'short', year: 'numeric' })
+    .format(new Date(`${String(value).slice(0, 10)}T12:00:00`));
 }
 
 function dateTimeLabel(value) {
@@ -443,7 +450,8 @@ async function loadSummary() {
       const paceMessage = budget.paceDelta >= 0
         ? `Al día ${budget.dayOfCycle} vas ${currency.format(budget.paceDelta)} por debajo del gasto esperado para hoy.`
         : `Al día ${budget.dayOfCycle} vas ${currency.format(Math.abs(budget.paceDelta))} por encima del gasto esperado para hoy.`;
-      document.querySelector('#budget-detail').textContent = `${totalMessage} ${paceMessage}`;
+      const cycleMessage = `Ciclo ${dateOnlyLabel(budget.cycleStart)}–${dateOnlyLabel(budget.cycleEnd)}; próximo sueldo ${dateOnlyLabel(budget.nextPayDate)}.`;
+      document.querySelector('#budget-detail').textContent = `${totalMessage} ${paceMessage} ${cycleMessage}`;
     }
   }
 
@@ -505,6 +513,7 @@ function renderPlan(plan) {
   document.querySelector('#profile-salary').textContent = currency.format(plan.expectedSalary || 0);
   elements.targetPercent.value = plan.targetPercent || 25;
   document.querySelector('#lifestyle-budget').value = plan.lifestyleBudget || 0;
+  document.querySelector('#payday-rule').value = plan.paydayRule || 'third_last_business_day';
 
   const housingSel = document.querySelector('#housing-select');
   const vehicleSel = document.querySelector('#vehicle-select');
@@ -546,6 +555,8 @@ function renderCashflow(data) {
   const chart = document.querySelector('#cashflow-chart');
   const head = document.querySelector('#cashflow-head');
   const body = document.querySelector('#cashflow-body');
+  const cycleNote = document.querySelector('#cashflow-cycle-note');
+  if (cycleNote) cycleNote.innerHTML = `${escapeHtml(data.cycleRule || 'Cada columna respeta tu ciclo configurado.')} Cada celda muestra <strong>real</strong> y debajo el plan.`;
   if (!months.length) {
     chart.textContent = 'Aún no hay datos suficientes.';
     head.innerHTML = '';
@@ -584,7 +595,7 @@ function renderCashflow(data) {
       ${chartMonths.map((m) => {
         const pct = (value) => `${Math.max((Math.max(value, 0) / maxValue) * 100, 0)}%`;
         return `
-        <div class="cf-col ${m.isFuture ? 'cf-future' : ''}" title="${cashflowMonthLabel(m.month, false)} — Real ${currency.format(m.result)} · Plan ${currency.format(m.plan.result)}">
+        <div class="cf-col ${m.isFuture ? 'cf-future' : ''}" title="${cashflowMonthLabel(m.month, false)} · ${dateOnlyLabel(m.cycleStart)}–${dateOnlyLabel(m.cycleEnd)} — Real ${currency.format(m.result)} · Plan ${currency.format(m.plan.result)}">
           <div class="cf-bars">
             <div class="cf-bar cf-bar-income" style="height:${pct(m.income)}"></div>
             <div class="cf-bar cf-stack">
@@ -600,7 +611,7 @@ function renderCashflow(data) {
 
   // Tabla matriz: filas = conceptos, columnas = meses.
   head.innerHTML = `<tr><th>Concepto</th>${months.map((m) =>
-    `<th class="amount-column ${m.isFuture ? 'cf-future' : ''}"><button class="cf-month-plan" type="button" data-cashflow-month="${m.month}" title="Editar plan de ${cashflowMonthLabel(m.month, false)}">${cashflowMonthLabel(m.month, m.month === data.partialMonth)}</button></th>`).join('')}</tr>`;
+    `<th class="amount-column ${m.isFuture ? 'cf-future' : ''}"><button class="cf-month-plan" type="button" data-cashflow-month="${m.month}" title="${dateOnlyLabel(m.cycleStart)}–${dateOnlyLabel(m.cycleEnd)}">${cashflowMonthLabel(m.month, m.month === data.partialMonth)}</button></th>`).join('')}</tr>`;
 
   const fixedCategories = (data.fixedCategories || []).filter((category) =>
     months.some((m) => m.fixed.items.some((item) => item.category === category)));
@@ -640,7 +651,10 @@ function renderCashflow(data) {
   document.querySelector('#cf-focus-savings').textContent = currency.format(focus.savingsTarget || 0);
   document.querySelector('#cf-focus-result').textContent = currency.format(focus.plannedResult || 0);
   document.querySelector('#cf-focus-result').classList.toggle('negative', Number(focus.plannedResult) < 0);
-  document.querySelector('#cf-focus-month').textContent = cashflowMonthLabel(focus.month || data.currentMonth, false);
+  const focusCycle = months.find((month) => month.month === (focus.month || data.currentMonth));
+  document.querySelector('#cf-focus-month').textContent = focusCycle
+    ? `${cashflowMonthLabel(focusCycle.month, false)} · ${dateOnlyLabel(focusCycle.cycleStart)}–${dateOnlyLabel(focusCycle.cycleEnd)}`
+    : cashflowMonthLabel(focus.month || data.currentMonth, false);
   document.querySelector('#cf-focus-spendable').textContent = `${currency.format(focus.remainingToSpend || 0)} aún disponible en gasto variable`;
   document.querySelector('#cf-focus-savings-copy').textContent = `Ahorro actual: ${currency.format(data.savingsBalance || 0)}`;
 }
@@ -844,29 +858,12 @@ async function handlePaymentAction(button) {
 
 function getSalaryCycleDates(period) {
   const today = new Date().toISOString().slice(0, 10);
-  const salaryDates = state.salaryDates || [];
-
-  if (salaryDates.length > 0) {
-    // salaryDates está ordenado cronológicamente (ej: ['2026-03-29', '2026-04-28', '2026-05-27', '2026-06-25'])
-    const latestSalaryDate = salaryDates[salaryDates.length - 1];
-
-    if (period === 'current') {
-      // El mes financiero actual arranca el día exacto en que ingresó el último sueldo registrado
-      return { from: latestSalaryDate, to: today };
-    } else if (period === 'last') {
-      // Mes anterior: desde el penúltimo sueldo hasta el día previo al último sueldo
-      if (salaryDates.length >= 2) {
-        const prevSalaryDate = salaryDates[salaryDates.length - 2];
-        const dayBeforeLatest = new Date(new Date(latestSalaryDate).getTime() - 86400000)
-          .toISOString().slice(0, 10);
-        return { from: prevSalaryDate, to: dayBeforeLatest };
-      }
-    } else if (period === '3months') {
-      const idx = Math.max(0, salaryDates.length - 3);
-      return { from: salaryDates[idx], to: today };
-    } else {
-      return { from: '2026-03-10', to: today };
-    }
+  const calendar = state.salaryCalendar;
+  if (calendar) {
+    if (period === 'current') return { from: calendar.current.from, to: calendar.current.to || today };
+    if (period === 'last') return { from: calendar.last.from, to: calendar.last.to };
+    if (period === '3months') return { from: calendar.threeMonths.from, to: calendar.threeMonths.to || today };
+    return { from: state.analysisStartDate, to: today };
   }
 
   // Fallback en caso de no haber movimientos de sueldo aún
@@ -893,7 +890,20 @@ function getSalaryCycleDates(period) {
 async function loadStatus() {
   const status = await api('/api/config/status');
   state.salaryDates = status.salaryDates || [];
+  state.salaryCalendar = status.salaryCalendar || null;
   state.analysisStartDate = status.startDate || state.analysisStartDate;
+  const currentCycle = state.salaryCalendar?.current;
+  const cycleNote = document.querySelector('#financial-cycle-note');
+  if (cycleNote && currentCycle) {
+    const monthName = new Intl.DateTimeFormat('es-CL', { month: 'long', year: 'numeric' })
+      .format(new Date(`${currentCycle.month}-02T12:00:00`));
+    if (state.salaryCalendar.rule === 'calendar_month') {
+      cycleNote.textContent = `Mes calendario ${monthName}: ${dateOnlyLabel(currentCycle.start)}–${dateOnlyLabel(currentCycle.end)}.`;
+    } else {
+      const source = currentCycle.startSource === 'observed' ? 'sueldo observado' : 'fecha estimada';
+      cycleNote.textContent = `Mes financiero ${monthName}: ${dateOnlyLabel(currentCycle.start)}–${dateOnlyLabel(currentCycle.end)} · próximo sueldo ${dateOnlyLabel(currentCycle.nextPayDate)} (${source}).`;
+    }
+  }
   elements.dateFrom.min = state.analysisStartDate;
   if (!state.historyInitialized && status.startDate) {
     const cycle = getSalaryCycleDates('current');
@@ -1312,9 +1322,18 @@ elements.planForm.addEventListener('submit', async (event) => {
         vehicle: vehicleSel ? vehicleSel.value : 'transporte',
         dependents: dependentsSel ? dependentsSel.value : 'sin_cargas',
         lifestyleBudget: Number(document.querySelector('#lifestyle-budget').value) || 0,
+        paydayRule: document.querySelector('#payday-rule').value,
       }),
     });
     renderPlan(plan);
+    await loadStatus();
+    if (state.period !== 'custom') {
+      const cycle = getSalaryCycleDates(state.period);
+      state.from = cycle.from > state.analysisStartDate ? cycle.from : state.analysisStartDate;
+      state.to = cycle.to;
+      elements.dateFrom.value = state.from;
+      elements.dateTo.value = state.to;
+    }
     await loadSummary();
     showToast(`Perfil actualizado: Ahorro objetivo de ${currency.format(plan.recommendedSavings)} al mes.`);
   } catch (error) {
