@@ -845,18 +845,18 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
 async function reconcileRemoteMovementWindow(client, accountId, remoteMovements) {
   const valid = remoteMovements.filter((movement) => movement?.id && (movement.post_date || movement.transaction_date));
   if (!valid.length) return 0;
-  const dates = valid.map((movement) => new Date(movement.post_date || movement.transaction_date))
-    .filter((date) => !Number.isNaN(date.getTime()));
+  const dates = valid.map((movement) => String(movement.post_date || movement.transaction_date).slice(0, 10))
+    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date));
   if (!dates.length) return 0;
-  const from = new Date(Math.min(...dates)).toISOString();
-  const to = new Date(Math.max(...dates)).toISOString();
+  const from = [...dates].sort()[0];
+  const to = [...dates].sort().at(-1);
   const ids = valid.map((movement) => String(movement.id));
   const result = await client.query(
     `UPDATE movements SET source_amount=COALESCE(source_amount,amount), amount=0,
        status='removed', removed_at=COALESCE(removed_at,NOW()), pending=FALSE,
        needs_review=FALSE, classification_reason='El banco dejó de informar este movimiento',
        updated_at=NOW()
-     WHERE account_id=$1 AND post_date BETWEEN $2::timestamptz AND $3::timestamptz
+     WHERE account_id=$1 AND post_date BETWEEN $2::date AND $3::date
        AND id <> ALL($4::text[]) AND removed_at IS NULL
      RETURNING id`,
     [accountId, from, to, ids],

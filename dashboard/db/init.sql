@@ -84,7 +84,9 @@ CREATE TABLE IF NOT EXISTS movements (
   amount NUMERIC(18, 2) NOT NULL,
   currency TEXT NOT NULL DEFAULT 'CLP',
   description TEXT,
-  post_date TIMESTAMPTZ NOT NULL,
+  -- Fintoc entrega post_date como fecha contable, no como instante. Usar DATE
+  -- evita que la medianoche UTC retroceda un día al convertirla a hora chilena.
+  post_date DATE NOT NULL,
   transaction_date TIMESTAMPTZ,
   pending BOOLEAN NOT NULL DEFAULT FALSE,
   source_type TEXT,
