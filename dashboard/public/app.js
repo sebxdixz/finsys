@@ -37,6 +37,7 @@ const reviewCategories = [
   'Viajes',
   'Transferencias',
   'Pago tarjeta de crédito',
+  'Pago de deuda',
   'Comisiones e impuestos',
   'Regalos',
   'Otros gastos',
@@ -631,7 +632,7 @@ function renderCashflow(data) {
   fixedCategories.forEach((category) => {
     rows.push(`<tr class="cf-row-sub"><td>${escapeHtml(category)}</td>${months.map((m) => cell(itemTotal(m, 'fixed', category))).join('')}</tr>`);
   });
-  rows.push(`<tr class="cf-row-main"><td>Pago de tarjeta</td>${months.map((m) => cell(m.cardPayment, m.plan.cardPayment)).join('')}</tr>`);
+  rows.push(`<tr class="cf-row-main"><td>Pago de deudas</td>${months.map((m) => cell(m.cardPayment, m.plan.cardPayment)).join('')}</tr>`);
   rows.push(`<tr class="cf-row-main"><td>Gasto variable</td>${months.map((m) => cell(m.variable.total, m.plan.variableBudget)).join('')}</tr>`);
   topVariable.forEach((category) => {
     rows.push(`<tr class="cf-row-sub"><td>${escapeHtml(category)}</td>${months.map((m) => cell(itemTotal(m, 'variable', category))).join('')}</tr>`);

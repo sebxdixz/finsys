@@ -250,7 +250,7 @@
       <div id="cashflow-view" class="app-view" hidden>
         <section class="cashflow-focus" aria-label="Plan del mes actual">
           <article><span>Ingreso esperado</span><strong id="cf-focus-income">$0</strong><small id="cf-focus-month">Mes actual</small></article>
-          <article><span>Salidas planificadas</span><strong id="cf-focus-outflow">$0</strong><small>Compromisos, vida, tarjeta y ahorro</small></article>
+          <article><span>Salidas planificadas</span><strong id="cf-focus-outflow">$0</strong><small>Compromisos, vida, deudas y ahorro</small></article>
           <article><span>Ahorro objetivo</span><strong id="cf-focus-savings">$0</strong><small id="cf-focus-savings-copy">Meta del sueldo</small></article>
           <article><span>Exceso proyectado</span><strong id="cf-focus-result">$0</strong><small id="cf-focus-spendable">Disponible para ajustar</small></article>
         </section>
@@ -635,14 +635,14 @@
       <form id="cashflow-plan-form" method="dialog">
         <button class="dialog-close" type="button" data-close-dialog="cashflow-plan-dialog" aria-label="Cerrar">×</button>
         <p class="eyebrow">PLAN DEL MES</p><h2>Decide antes de gastar</h2>
-        <p class="dialog-copy">Define el sueldo, compromisos, tarjeta y ahorro. Los movimientos bancarios completarán la columna real automáticamente.</p>
+        <p class="dialog-copy">Define el sueldo, compromisos, pagos de deuda y ahorro. Los movimientos bancarios completarán la columna real automáticamente.</p>
         <label class="field-label">Mes<input id="cashflow-plan-month" type="month" required></label>
         <div class="form-grid">
           <label class="field-label">Sueldo esperado<input id="cashflow-plan-salary" type="number" min="0" step="1"></label>
           <label class="field-label">Otros ingresos<input id="cashflow-plan-other-income" type="number" min="0" step="1"></label>
           <label class="field-label">Compromisos fijos<input id="cashflow-plan-fixed" type="number" min="0" step="1"></label>
           <label class="field-label">Presupuesto variable<input id="cashflow-plan-variable" type="number" min="0" step="1"></label>
-          <label class="field-label">Pago de tarjeta<input id="cashflow-plan-card" type="number" min="0" step="1"></label>
+          <label class="field-label">Pagos de deuda<input id="cashflow-plan-card" type="number" min="0" step="1"></label>
           <label class="field-label">Ahorro objetivo<input id="cashflow-plan-savings" type="number" min="0" step="1"></label>
           <label class="field-label full-field">Compras planificadas<input id="cashflow-plan-purchases" type="number" min="0" step="1"></label>
           <label class="field-label full-field">Detalle de compras<input id="cashflow-plan-notes" maxlength="500" placeholder="Ej: ropa, viaje, equipo…"></label>

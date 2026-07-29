@@ -633,6 +633,7 @@ function classify(amount, description, merchantKey = '', purpose = 'general', in
     [['lider', 'jumbo', 'unimarc', 'tottus', 'santa isabel', 'supermercado', 'express de lider', 'netto', 'rewe', 'aldi', 'carrefour', 'mercadona', 'alcampo', 'lidl', 'edeka', 'kaufland', 'spar', 'monoprix', 'albert heijn', 'liquidos', 'la boti', 'consum b.avda', 'mercato', 'roni abc', 'cba pri', 'almacen y verduleria'], 'Supermercado', 0.98],
     [['pago automatico pasaje qr', 'pasaje qr', 'uber', 'cabify', 'didi', 'taxi', 'metro', 'bip', 'copec', 'shell', 'aramco', 'petrobras', 's-bahn', 'bvg', 'transdev', 'sncf', 'renfe', 'db vertrieb', 'eshop.sz.si', 'atvo spa', 'jp lpp', 'nlov', 'bolt', 'lime', 'free now', 'peaje', 'autopista', 'red movilidad', 'bkk automata', 'bcn t1', 'parking', 'estacionamiento'], 'Transporte', 0.97],
     [['pago tarjeta', 'pago t. credito', 't. credito', 'tarjeta de credito', 'pac santander', 'pago pac'], 'Pago tarjeta de crédito', 0.99],
+    [['pago deuda', 'pago de deuda', 'devolucion prestamo', 'devolución préstamo', 'cuota prestamo', 'cuota préstamo'], 'Pago de deuda', 0.99],
     [['enel', 'aguas', 'gasco', 'lipigas', 'abastible', 'internet', 'movistar', 'entel', 'wom', 'vtr', 'mundo', 'claro', 'gastos comunes', 'haulmer', 'practicatest', 'municipalidad', 'registro c'], 'Servicios', 0.97],
     [['farmacia', 'cruz verde', 'salcobrand', 'ahumada', 'dr simi', 'clinica', 'salud', 'redsalud', 'bupa', 'integramedica', 'optica', 'apotheke', 'gimnasio', 'boulder'], 'Salud', 0.97],
     [['hangar bellavista'], 'Escalada', 0.99],
@@ -952,9 +953,8 @@ async function reprocessAgent() {
 const DIGEST_EXPENSE_FILTER = `
   m.amount < 0
   AND a.purpose <> 'excluded'
-  AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias','Aporte familiar')
-  AND NOT (card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito'
-    AND a.type<>'credit_card' AND m.post_date >= card_start.started_at)`;
+  AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+    'Aporte familiar','Pago tarjeta de crédito','Pago de deuda')`;
 
 async function sendDailyDigest() {
   const clp = (value) => `$${Math.round(Math.abs(value)).toLocaleString('es-CL')}`;
@@ -1202,13 +1202,15 @@ async function summaryApi(url, res) {
        )
        SELECT COUNT(*)::int AS movement_count,
         COALESCE(SUM(CASE WHEN m.amount > 0 AND a.purpose NOT IN ('savings','savings_transport','excluded') AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END), 0)::float8 AS income,
-        COALESCE(ABS(SUM(CASE WHEN m.amount < 0 AND NOT (
-          card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
-          AND m.post_date >= card_start.started_at) AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)), 0)::float8 AS expenses,
+        COALESCE(ABS(SUM(CASE WHEN m.amount < 0
+          AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+            'Pago tarjeta de crédito','Pago de deuda')
+          THEN m.amount ELSE 0 END)), 0)::float8 AS expenses,
         (COALESCE(SUM(CASE WHEN m.amount > 0 AND a.purpose NOT IN ('savings','savings_transport','excluded') AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END),0)
-          - COALESCE(ABS(SUM(CASE WHEN m.amount < 0 AND NOT (
-            card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
-            AND m.post_date >= card_start.started_at) AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)),0))::float8 AS net,
+          - COALESCE(ABS(SUM(CASE WHEN m.amount < 0
+            AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+              'Pago tarjeta de crédito','Pago de deuda')
+            THEN m.amount ELSE 0 END)),0))::float8 AS net,
         COALESCE(SUM(CASE WHEN m.category='Sueldo' THEN m.amount ELSE 0 END), 0)::float8 AS salary
        FROM movements m JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
        WHERE m.post_date::date BETWEEN $1 AND $2 AND a.purpose<>'excluded'`,
@@ -1222,9 +1224,8 @@ async function summaryApi(url, res) {
        SELECT m.category, ABS(SUM(m.amount))::float8 AS total, COUNT(*)::int AS count
        FROM movements m JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
        WHERE m.amount < 0 AND m.post_date::date BETWEEN $1 AND $2 AND a.purpose<>'excluded'
-         AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias')
-         AND NOT (card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
-           AND m.post_date >= card_start.started_at)
+         AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+           'Pago tarjeta de crédito','Pago de deuda')
        GROUP BY m.category ORDER BY total DESC`,
       [from, to],
     ),
@@ -1235,12 +1236,15 @@ async function summaryApi(url, res) {
        )
        SELECT c.month,
         SUM(CASE WHEN m.amount > 0 AND a.purpose NOT IN ('savings','savings_transport','excluded') AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)::float8 AS income,
-        ABS(SUM(CASE WHEN m.amount < 0 AND NOT (
-          card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
-          AND m.post_date >= card_start.started_at) AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END))::float8 AS expenses,
-        (SUM(CASE WHEN m.amount>0 AND a.purpose NOT IN ('savings','savings_transport','excluded') AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END) - ABS(SUM(CASE WHEN m.amount<0 AND NOT (
-          card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
-          AND m.post_date >= card_start.started_at) AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)))::float8 AS net,
+        ABS(SUM(CASE WHEN m.amount < 0
+          AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+            'Pago tarjeta de crédito','Pago de deuda')
+          THEN m.amount ELSE 0 END))::float8 AS expenses,
+        (SUM(CASE WHEN m.amount>0 AND a.purpose NOT IN ('savings','savings_transport','excluded') AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)
+          - ABS(SUM(CASE WHEN m.amount<0
+            AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+              'Pago tarjeta de crédito','Pago de deuda')
+            THEN m.amount ELSE 0 END)))::float8 AS net,
         COUNT(*)::int AS movement_count
        FROM cycles c
        JOIN movements m ON m.post_date::date >= c.start_date AND m.post_date::date < c.next_start
@@ -1257,9 +1261,10 @@ async function summaryApi(url, res) {
        )
        SELECT
         (COALESCE(SUM(CASE WHEN m.amount > 0 AND a.purpose NOT IN ('savings','savings_transport','excluded') AND m.category NOT IN ('Reembolso','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END),0)
-          - COALESCE(ABS(SUM(CASE WHEN m.amount < 0 AND NOT (
-            card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito' AND a.type<>'credit_card'
-            AND m.post_date >= card_start.started_at) AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') THEN m.amount ELSE 0 END)),0))::float8 AS all_time_net
+          - COALESCE(ABS(SUM(CASE WHEN m.amount < 0
+            AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+              'Pago tarjeta de crédito','Pago de deuda')
+            THEN m.amount ELSE 0 END)),0))::float8 AS all_time_net
        FROM movements m JOIN accounts a ON a.id=m.account_id CROSS JOIN card_start
        WHERE m.post_date::date >= $1::date AND a.purpose<>'excluded'`,
       [SYNC_START_DATE],
@@ -1270,7 +1275,8 @@ async function summaryApi(url, res) {
         COUNT(*) FILTER (WHERE category = 'Sin clasificar' OR needs_review = TRUE)::int AS pending_expenses,
         COALESCE(ROUND((COUNT(*) FILTER (WHERE category <> 'Sin clasificar' AND needs_review = FALSE)::numeric / NULLIF(COUNT(*), 0)::numeric) * 100, 1), 0)::float8 AS tracking_coverage_pct
        FROM movements m JOIN accounts a ON a.id=m.account_id
-       WHERE m.amount < 0 AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias')
+       WHERE m.amount < 0 AND m.category NOT IN ('Gasto Compartido','Ahorro',
+         'Transferencia entre cuentas propias','Pago tarjeta de crédito','Pago de deuda')
          AND a.purpose<>'excluded' AND m.post_date::date BETWEEN $1 AND $2`,
       [from, to],
     ),
@@ -1354,9 +1360,8 @@ async function buildBudgetStatus(lifestyleBudget, asOf, observedSalaryDates = []
      WHERE m.amount<0 AND m.post_date::date BETWEEN $1::date AND $2::date
        AND a.purpose<>'excluded'
        AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
-         'Aporte familiar','Servicios','Suscripciones','Vivienda','Pago tarjeta de crédito')
-       AND NOT (card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito'
-         AND a.type<>'credit_card' AND m.post_date >= card_start.started_at)`,
+         'Aporte familiar','Servicios','Suscripciones','Vivienda','Pago tarjeta de crédito',
+         'Pago de deuda')`,
     [cycleStart, asOf],
   );
   const spent = Number(spentResult.rows[0].spent || 0);
@@ -1476,9 +1481,11 @@ async function cashflowApi(url, res) {
     const month = shiftMonth(currentMonth, -offset);
     const categories = expensesByMonth.get(month) || [];
     const fixed = categories.filter((row) => FIXED_EXPENSE_CATEGORIES.includes(row.category));
-    const card = categories.filter((row) => row.category === 'Pago tarjeta de crédito');
+    const card = categories.filter((row) =>
+      ['Pago tarjeta de crédito', 'Pago de deuda'].includes(row.category));
     const variable = categories.filter((row) => !FIXED_EXPENSE_CATEGORIES.includes(row.category)
-      && !INVESTMENT_CATEGORIES.includes(row.category) && row.category !== 'Pago tarjeta de crédito');
+      && !INVESTMENT_CATEGORIES.includes(row.category)
+      && !['Pago tarjeta de crédito', 'Pago de deuda'].includes(row.category));
     const sum = (rows) => rows.reduce((total, row) => total + Number(row.total || 0), 0);
     completedMonths.push({ fixed: sum(fixed), variable: sum(variable), card: sum(card) });
   }
@@ -1501,10 +1508,12 @@ async function cashflowApi(url, res) {
     const categories = expensesByMonth.get(month) || [];
     const fixedItems = categories.filter((row) => FIXED_EXPENSE_CATEGORIES.includes(row.category));
     const investmentItems = categories.filter((row) => INVESTMENT_CATEGORIES.includes(row.category));
-    const cardItems = categories.filter((row) => row.category === 'Pago tarjeta de crédito');
+    const cardItems = categories.filter((row) =>
+      ['Pago tarjeta de crédito', 'Pago de deuda'].includes(row.category));
     const variableItems = categories.filter(
       (row) => !FIXED_EXPENSE_CATEGORIES.includes(row.category)
-        && !INVESTMENT_CATEGORIES.includes(row.category) && row.category !== 'Pago tarjeta de crédito',
+        && !INVESTMENT_CATEGORIES.includes(row.category)
+        && !['Pago tarjeta de crédito', 'Pago de deuda'].includes(row.category),
     );
     const sum = (rows) => Math.round(rows.reduce((acc, row) => acc + Number(row.total), 0));
     const savingsFlow = savingsByMonth.get(month);
@@ -1660,9 +1669,9 @@ async function planData() {
         COUNT(*)::int AS months_analyzed
        FROM (
          SELECT c.month,
-           ABS(SUM(CASE WHEN m.amount < 0 AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias') AND NOT (
-             card_start.started_at IS NOT NULL AND m.category='Pago tarjeta de crédito'
-             AND a.type<>'credit_card' AND m.post_date >= card_start.started_at)
+           ABS(SUM(CASE WHEN m.amount < 0
+             AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+               'Pago tarjeta de crédito','Pago de deuda')
              THEN m.amount ELSE 0 END)) AS expenses
          FROM cycles c
          JOIN movements m ON m.post_date::date >= c.start_date AND m.post_date::date < c.next_start
