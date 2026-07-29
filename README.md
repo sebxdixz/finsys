@@ -125,8 +125,9 @@ Cada conexión se inspecciona automáticamente. Si Fintoc entrega un producto
 banco solo entrega cuentas corrientes o vista, la tarjeta puede mantenerse por
 cartola.
 
-En ese caso, agregue una sola vez la tarjeta en **Tarjetas** y cargue el estado
-de cuenta en CSV o PDF. El archivo se procesa localmente. El importador reconoce
+En ese caso, abra **Tarjetas** y arrastre uno o varios estados de cuenta a la
+casilla de importación. Acepta CSV y PDF, detecta y crea la tarjeta cuando el
+documento trae sus datos, y procesa los archivos localmente. El importador reconoce
 fecha, comercio, cargos, abonos, devoluciones, cuotas, total facturado y fecha de
 vencimiento; repetir una misma cartola no duplica las compras.
 

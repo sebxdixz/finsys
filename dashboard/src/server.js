@@ -1804,6 +1804,9 @@ function nextDayOfMonth(day) {
 
 async function cardsDashboardApi(res) {
   const today = todayInTimezone();
+  // Some banks publish a payment with the next banking day's accounting date.
+  // Keep a narrow grace window so a payment made today can reconcile immediately.
+  const paymentAccountingCutoff = shiftDate(today, 2);
   const [observedSalaryDates, financialPlan] = await Promise.all([
     getObservedSalaryDates(), getFinancialPlan(),
   ]);
@@ -1853,7 +1856,7 @@ async function cardsDashboardApi(res) {
          AND a.type<>'credit_card' AND a.purpose<>'excluded'
          AND m.post_date::date BETWEEN $1::date AND $2::date
        ORDER BY m.post_date DESC, m.id DESC`,
-      [currentCycle.start, today],
+      [currentCycle.start, paymentAccountingCutoff],
     ),
   ]);
   const paymentsTotal = Math.round(cardPayments.rows.reduce(

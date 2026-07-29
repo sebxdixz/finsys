@@ -428,6 +428,17 @@
           <span>Las compras se incorporan desde un CSV del banco o mediante carga rápida. El pago de la tarjeta se concilia aparte.</span>
         </div>
 
+        <section id="statement-dropzone" class="statement-dropzone" tabindex="0" role="button" aria-label="Importar estados de cuenta">
+          <input id="statement-files" type="file" accept=".pdf,.csv,application/pdf,text/csv" multiple hidden>
+          <div>
+            <p class="eyebrow">ESTADOS DE CUENTA</p>
+            <h3>Arrastra aquí tus cartolas</h3>
+            <p>PDF o CSV · puedes cargar varios meses juntos · procesamiento local</p>
+          </div>
+          <button id="statement-files-button" class="button button-secondary" type="button">Seleccionar archivos</button>
+          <small id="statement-import-status">FinSys detectará la tarjeta, importará las compras y cuadrará el pago bancario.</small>
+        </section>
+
         <section class="payment-metrics">
           <article><span>Gasto del ciclo</span><strong id="cards-month-spending">$0</strong><small>Compras desde el último sueldo</small></article>
           <article><span>Tarjetas</span><strong id="cards-count">0</strong><small>Activas en FinSys</small></article>

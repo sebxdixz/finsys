@@ -359,6 +359,106 @@ async function loadCards() {
   document.querySelector('#card-payment-recipient').innerHTML = '<option value="">Vincular después</option>' + state.payments.recipients.map((r) => `<option value="${r.id}">${escapeHtml(r.name)} · ${escapeHtml(r.institution_name)}</option>`).join('');
 }
 
+async function statementFileData(file) {
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+    if (file.size > 4_500_000) throw new Error(`${file.name}: el PDF debe pesar menos de 4,5 MB.`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 32_768) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+    }
+    return api('/api/cards/parse-statement', {
+      method: 'POST',
+      body: JSON.stringify({ fileBase64: btoa(binary) }),
+    });
+  }
+  const transactions = csvTransactions(await file.text());
+  return {
+    transactions,
+    statementBalance: Math.max(Math.round(transactions.reduce(
+      (sum, item) => sum + Number(item.amount || 0), 0,
+    )), 0),
+    dueDate: null,
+    statementDate: null,
+    last4: null,
+    cardName: null,
+  };
+}
+
+async function ensureStatementCard(parsed, knownCards) {
+  const matching = parsed.last4
+    ? knownCards.find((card) => card.last4 === parsed.last4)
+    : knownCards.length === 1 ? knownCards[0] : null;
+  if (matching) return matching;
+  if (!parsed.last4) {
+    throw new Error('No pude detectar la tarjeta en el archivo. Agrégala una vez y vuelve a cargar la cartola.');
+  }
+  const created = await api('/api/cards', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: parsed.cardName || 'Tarjeta de crédito',
+      institutionName: 'Santander',
+      last4: parsed.last4,
+      creditLimit: '',
+      closingDay: parsed.statementDate ? Number(parsed.statementDate.slice(-2)) : '',
+      dueDay: parsed.dueDate ? Number(parsed.dueDate.slice(-2)) : '',
+      paymentRecipientId: '',
+    }),
+  });
+  const card = { id: created.id, last4: parsed.last4, name: parsed.cardName || 'Tarjeta de crédito' };
+  knownCards.push(card);
+  return card;
+}
+
+async function importStatementFiles(files) {
+  const list = [...files];
+  if (!list.length) return;
+  const dropzone = document.querySelector('#statement-dropzone');
+  const status = document.querySelector('#statement-import-status');
+  dropzone.classList.add('is-loading');
+  status.textContent = `Leyendo ${list.length} estado${list.length === 1 ? '' : 's'} de cuenta…`;
+  try {
+    if (!state.cards) await loadCards();
+    const parsedFiles = [];
+    for (const file of list) {
+      const parsed = await statementFileData(file);
+      parsedFiles.push({ file, parsed });
+    }
+    parsedFiles.sort((a, b) =>
+      String(a.parsed.statementDate || '').localeCompare(String(b.parsed.statementDate || '')));
+    const knownCards = [...(state.cards?.cards || [])];
+    let inserted = 0;
+    let updated = 0;
+    for (const [index, entry] of parsedFiles.entries()) {
+      status.textContent = `Importando ${index + 1} de ${parsedFiles.length}: ${entry.file.name}`;
+      const card = await ensureStatementCard(entry.parsed, knownCards);
+      const result = await api('/api/cards/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          cardId: card.id,
+          statementBalance: entry.parsed.statementBalance,
+          statementDueDate: entry.parsed.dueDate,
+          transactions: entry.parsed.transactions,
+        }),
+      });
+      inserted += Number(result.inserted || 0);
+      updated += Number(result.updated || 0);
+    }
+    await Promise.all([loadCards(), refreshDashboard(), loadStatus()]);
+    const unexplained = Number(state.cards?.debtAudit?.unexplained || 0);
+    status.textContent = unexplained
+      ? `${inserted} compras nuevas · todavía faltan ${currency.format(unexplained)} por explicar.`
+      : `${inserted} compras nuevas · estados de cuenta y pago conciliados.`;
+    showToast(`${parsedFiles.length} cartola${parsedFiles.length === 1 ? '' : 's'} importada${parsedFiles.length === 1 ? '' : 's'} · ${inserted} nuevas · ${updated} ya existentes.`);
+  } catch (error) {
+    status.textContent = error.message;
+    showToast(error.message, true);
+  } finally {
+    dropzone.classList.remove('is-loading', 'is-dragging');
+    document.querySelector('#statement-files').value = '';
+  }
+}
+
 function renderMovements(movements) {
   if (!movements.length) {
     elements.movementsBody.innerHTML = '<tr><td colspan="5" class="table-empty">No hay movimientos en este rango.</td></tr>';
@@ -1648,6 +1748,30 @@ document.querySelector('#detail-categorize-form').addEventListener('submit', asy
 
 document.querySelector('#new-card-button').addEventListener('click', () => {
   elements.cardDialog.showModal();
+});
+const statementDropzone = document.querySelector('#statement-dropzone');
+const statementFiles = document.querySelector('#statement-files');
+document.querySelector('#statement-files-button').addEventListener('click', (event) => {
+  event.stopPropagation();
+  statementFiles.click();
+});
+statementDropzone.addEventListener('click', () => statementFiles.click());
+statementDropzone.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    statementFiles.click();
+  }
+});
+statementFiles.addEventListener('change', () => importStatementFiles(statementFiles.files));
+statementDropzone.addEventListener('dragover', (event) => {
+  event.preventDefault();
+  statementDropzone.classList.add('is-dragging');
+});
+statementDropzone.addEventListener('dragleave', () => statementDropzone.classList.remove('is-dragging'));
+statementDropzone.addEventListener('drop', (event) => {
+  event.preventDefault();
+  statementDropzone.classList.remove('is-dragging');
+  importStatementFiles(event.dataTransfer.files);
 });
 document.querySelector('#import-card-button').addEventListener('click', async () => {
   if (!state.cards?.cards.length) { showToast('Primero agrega una tarjeta.'); elements.cardDialog.showModal(); return; }
