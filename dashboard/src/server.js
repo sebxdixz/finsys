@@ -14,6 +14,7 @@ const {
   currentFinancialCycle,
   planTotals,
   budgetPace,
+  cashAvailableToSave,
 } = require('./financial-math');
 
 const PORT = Number(process.env.PORT || 3000);
@@ -1194,7 +1195,8 @@ async function summaryApi(url, res) {
   const monthlyCycleCte = cyclesCte(monthlyCycles);
   const monthlyFromParam = monthlyCycleCte.values.length + 1;
   const monthlyToParam = monthlyCycleCte.values.length + 2;
-  const [totals, categories, monthly, allTimeTotals, coverage, topLeakMerchants, savingsFlow] = await Promise.all([
+  const [totals, categories, monthly, allTimeTotals, coverage, topLeakMerchants, savingsFlow,
+    primaryBalance] = await Promise.all([
     pool.query(
       `WITH card_start AS (
          SELECT MIN(m2.post_date) AS started_at FROM movements m2
@@ -1300,6 +1302,11 @@ async function summaryApi(url, res) {
        WHERE a.purpose IN ('savings','savings_transport') AND m.post_date::date BETWEEN $1 AND $2`,
       [from, to],
     ),
+    pool.query(
+      `SELECT COALESCE(SUM(available_balance),0)::float8 AS available
+       FROM accounts
+       WHERE purpose='primary' AND currency='CLP' AND removed_from_link=FALSE`,
+    ),
   ]);
 
   const coverageData = coverage.rows[0] || {
@@ -1327,6 +1334,9 @@ async function summaryApi(url, res) {
   const budget = await buildBudgetStatus(
     plan.lifestyleBudget, to, observedSalaryDates, plan.paydayRule,
   );
+  const primaryAvailableBalance = Math.round(Number(primaryBalance.rows[0]?.available || 0));
+  const reservedForLiving = Math.max(Math.round(Number(budget?.remaining || 0)), 0);
+  const availableFromCash = cashAvailableToSave(primaryAvailableBalance, reservedForLiving);
 
   sendJson(res, 200, {
     from,
@@ -1340,7 +1350,15 @@ async function summaryApi(url, res) {
     monthly: monthly.rows,
     coverage: coverageData,
     topLeakMerchants: topLeakMerchants.rows,
-    savings: { deposits, outflows: savingsOutflows, savedThisCycle, availableToSave },
+    savings: {
+      deposits,
+      outflows: savingsOutflows,
+      savedThisCycle,
+      availableToSave,
+      cashAvailableToSave: availableFromCash,
+      primaryAvailableBalance,
+      reservedForLiving,
+    },
     budget,
   });
 }

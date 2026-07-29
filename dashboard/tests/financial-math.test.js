@@ -9,6 +9,7 @@ const {
   currentFinancialCycle,
   planTotals,
   budgetPace,
+  cashAvailableToSave,
 } = require('../src/financial-math');
 
 test('shiftMonth cruza años sin perder el formato', () => {
@@ -38,6 +39,11 @@ test('budgetPace compara únicamente el ciclo vigente', () => {
     expectedSpent: 213_000,
     paceDelta: 13_000,
   });
+});
+
+test('ahorro disponible reserva primero el presupuesto para vivir', () => {
+  assert.equal(cashAvailableToSave(520_129, 426_098), 94_031);
+  assert.equal(cashAvailableToSave(300_000, 426_098), 0);
 });
 
 test('antepenúltimo día hábil excluye fines de semana y feriados chilenos', () => {

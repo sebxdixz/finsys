@@ -410,8 +410,10 @@ async function loadSummary() {
 
   document.querySelector('#total-income').textContent = currency.format(inc);
   document.querySelector('#total-expenses').textContent = currency.format(exp);
-  document.querySelector('#total-net').textContent = currency.format(summary.savings?.availableToSave || 0);
-  document.querySelector('#savings-detail').textContent = `Ahorrado este ciclo: ${currency.format(summary.savings?.savedThisCycle || 0)}`;
+  const cashAvailableToSave = Number(summary.savings?.cashAvailableToSave || 0);
+  document.querySelector('#total-net').textContent = currency.format(cashAvailableToSave);
+  document.querySelector('#savings-detail').textContent =
+    `Saldo ${currency.format(summary.savings?.primaryAvailableBalance || 0)} − reserva para vivir ${currency.format(summary.savings?.reservedForLiving || 0)}`;
 
   const otherIncome = Math.max(Number(summary.totals.income || 0) - Number(summary.totals.salary || 0), 0);
   document.querySelector('#salary-detail').textContent = months > 1

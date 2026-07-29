@@ -112,6 +112,12 @@ function budgetPace(lifestyleBudget, spent, dayOfCycle, cycleLengthDays = 30) {
   };
 }
 
+function cashAvailableToSave(primaryBalance, remainingLivingBudget) {
+  const balance = Math.max(Math.round(Number(primaryBalance) || 0), 0);
+  const reserve = Math.max(Math.round(Number(remainingLivingBudget) || 0), 0);
+  return Math.max(balance - reserve, 0);
+}
+
 module.exports = {
   shiftMonth,
   shiftDate,
@@ -122,4 +128,5 @@ module.exports = {
   currentFinancialCycle,
   planTotals,
   budgetPace,
+  cashAvailableToSave,
 };
