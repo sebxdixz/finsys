@@ -331,7 +331,12 @@ async function getFintocConnections() {
   await ensureLegacyConnection();
   const result = await pool.query(
     `SELECT id, name, institution_id, purpose, link_token_encrypted, sync_since
-     FROM fintoc_connections WHERE active=TRUE ORDER BY created_at`,
+     FROM fintoc_connections WHERE active=TRUE
+     ORDER BY CASE
+       WHEN purpose='primary' THEN 0
+       WHEN purpose IN ('savings','savings_transport') THEN 1
+       ELSE 2
+     END, created_at`,
   );
   return result.rows.map((row) => ({ ...row, linkToken: decrypt(row.link_token_encrypted) }));
 }
@@ -2791,7 +2796,12 @@ async function connectionsApi(res) {
       c.link_status, c.refresh_status, c.last_refreshed_at, c.diagnostic_checked_at,
       COUNT(a.id) FILTER (WHERE a.removed_from_link=FALSE)::int AS account_count
      FROM fintoc_connections c LEFT JOIN accounts a ON a.connection_id=c.id
-     GROUP BY c.id ORDER BY c.created_at`,
+     GROUP BY c.id
+     ORDER BY CASE
+       WHEN c.purpose='primary' THEN 0
+       WHEN c.purpose IN ('savings','savings_transport') THEN 1
+       ELSE 2
+     END, c.created_at`,
   );
   sendJson(res, 200, { connections: result.rows });
 }
@@ -3121,13 +3131,19 @@ async function configStatusApi(res) {
         c.refresh_capability, c.last_refresh_request_at, c.last_health_error,
         (c.pending_exchange_token_encrypted IS NOT NULL) AS has_pending_exchange,
         c.pending_exchange_expires_at, c.pending_exchange_error,
+        (c.purpose IN ('primary','savings','savings_transport')) AS is_essential,
         EXISTS(SELECT 1 FROM accounts primary_account
           WHERE primary_account.connection_id=c.id AND primary_account.purpose='primary'
             AND primary_account.removed_from_link=FALSE) AS is_primary,
         COALESCE(c.last_refreshed_at, MAX(a.refreshed_at)) AS last_refreshed_at,
         EXTRACT(EPOCH FROM (NOW() - COALESCE(c.last_refreshed_at, MAX(a.refreshed_at)))) / 86400 AS stale_days
        FROM fintoc_connections c LEFT JOIN accounts a ON a.connection_id=c.id
-       WHERE c.active=TRUE GROUP BY c.id ORDER BY c.created_at`,
+       WHERE c.active=TRUE GROUP BY c.id
+       ORDER BY CASE
+         WHEN c.purpose='primary' THEN 0
+         WHEN c.purpose IN ('savings','savings_transport') THEN 1
+         ELSE 2
+       END, c.created_at`,
     ),
   ]);
   const currentSalaryCalendar = salaryCalendarForRule(

@@ -275,13 +275,17 @@ function renderAccounts(accounts) {
   const bankAccounts = accounts.filter((account) => account.type !== 'credit_card');
   const primaryAccounts = bankAccounts.filter((account) =>
     account.currency === 'CLP' && account.purpose === 'primary');
+  const savingsAccounts = bankAccounts.filter((account) =>
+    account.currency === 'CLP' && ['savings', 'savings_transport'].includes(account.purpose));
   const balanceAccounts = primaryAccounts.length ? primaryAccounts
     : bankAccounts.filter((account) => account.currency === 'CLP' && account.purpose === 'general');
   const totalAvailable = balanceAccounts.reduce(
     (sum, account) => sum + Number(account.available_balance || 0), 0);
+  const totalSavings = savingsAccounts.reduce(
+    (sum, account) => sum + Number(account.available_balance || 0), 0);
   document.querySelector('#available-balance').textContent = currency.format(totalAvailable);
   document.querySelector('#account-detail').textContent = primaryAccounts.length
-    ? `${primaryAccounts.length} cuenta${primaryAccounts.length === 1 ? '' : 's'} principal${primaryAccounts.length === 1 ? '' : 'es'}`
+    ? `Principal ${currency.format(totalAvailable)}${savingsAccounts.length ? ` · Ahorro ${currency.format(totalSavings)}` : ''}`
     : 'Define una cuenta principal';
   if (!bankAccounts.length) {
     container.className = 'accounts-list empty-state';
@@ -928,6 +932,9 @@ async function loadStatus() {
     ? 'Pega el Link Token nuevo. FinSys reutilizará de forma segura la Secret Key guardada.'
     : 'Ingresa las credenciales privadas de tu Dashboard Fintoc. Se validarán y guardarán cifradas.';
   const connections = state.connections;
+  const essentialConnections = connections.filter((connection) =>
+    ['primary', 'savings', 'savings_transport'].includes(connection.purpose));
+  const essentialIds = new Set(essentialConnections.map((connection) => connection.id));
   const reconnect = connections.find((connection) =>
     ['login_required', 'inactive'].includes(connection.link_status));
   const tokenInvalid = connections.find((connection) =>
@@ -944,6 +951,7 @@ async function loadStatus() {
       || ['login_required', 'inactive'].includes(connection.link_status)
       || connection.refresh_status === 'interrupted'
       || Number(connection.stale_days) * 24 >= Number(status.staleHours || 24));
+  const essentialIssues = connectionIssues.filter((connection) => essentialIds.has(connection.id));
   elements.healthBanner.hidden = !issue;
   if (issue) {
     elements.healthBanner.dataset.connectionId = issue.id;
@@ -977,17 +985,21 @@ async function loadStatus() {
     }, 350);
   } else if (status.lastRun?.status === 'error') {
     setSyncStatus('error', 'Última actualización falló');
-  } else if (tokenInvalid) {
-    setSyncStatus('error', `${tokenInvalid.name}: acceso vencido`);
-  } else if (reconnect) {
-    setSyncStatus('error', `Reconecta ${reconnect.name}`);
-  } else if (interrupted) {
-    setSyncStatus('error', `${interrupted.name}: actualización interrumpida`);
-  } else if (stale) {
-    const days = Math.floor(Number(stale.stale_days));
-    setSyncStatus('error', `${stale.name}: banco atrasado ${days} días`);
+  } else if (essentialIssues.length) {
+    const essentialIssue = essentialIssues[0];
+    const accessExpired = /Link Token no es válido/i.test(essentialIssue.last_health_error || '')
+      || ['login_required', 'inactive'].includes(essentialIssue.link_status);
+    setSyncStatus('error', accessExpired
+      ? `Reconecta ${essentialIssue.name}`
+      : `${essentialIssue.name}: actualización pendiente`);
   } else {
-    setSyncStatus('online', status.syncing ? 'Actualizando…' : 'Fintoc conectado');
+    const hasPrimary = essentialConnections.some((connection) => connection.purpose === 'primary');
+    const hasSavings = essentialConnections.some((connection) =>
+      ['savings', 'savings_transport'].includes(connection.purpose));
+    const accessLabel = hasPrimary && hasSavings
+      ? 'Principal + ahorro conectados'
+      : hasPrimary ? 'Banco principal conectado' : 'Fintoc conectado';
+    setSyncStatus('online', status.syncing ? 'Actualizando bancos…' : accessLabel);
   }
   document.querySelector('#last-sync').textContent = dateTimeLabel(status.lastRun?.finished_at);
   elements.reviewCount.textContent = String(status.reviewCount || 0);
