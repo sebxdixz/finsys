@@ -432,7 +432,7 @@
           <article><span>Gasto del ciclo</span><strong id="cards-month-spending">$0</strong><small>Compras desde el último sueldo</small></article>
           <article><span>Tarjetas</span><strong id="cards-count">0</strong><small>Activas en FinSys</small></article>
           <article><span>Compras del ciclo</span><strong id="cards-transactions">0</strong><small>Transacciones registradas</small></article>
-          <article><span>Sin duplicar</span><strong>✓</strong><small>El pago bancario se excluye al importar compras</small></article>
+          <article><span>Pago por explicar</span><strong id="cards-unexplained">$0</strong><small>Debe cuadrar con la cartola importada</small></article>
         </section>
 
         <section class="panel cards-panel">
@@ -659,8 +659,12 @@
         <p class="eyebrow">COMPRAS DE TARJETA</p><h2>Agrega los gastos</h2>
         <label class="field-label">Tarjeta<select id="card-import-card" required></select></label>
         <div class="csv-import-box">
-          <label class="field-label">Importar CSV del banco<input id="card-csv-file" type="file" accept=".csv,text/csv"></label>
-          <small>Reconoce columnas como fecha, descripción/comercio, monto y cuotas. No sube el archivo fuera de tu computador.</small>
+          <label class="field-label">Importar estado de cuenta<input id="card-csv-file" type="file" accept=".csv,.pdf,text/csv,application/pdf"></label>
+          <small>Acepta CSV o PDF detallado de Santander. El archivo se procesa dentro de tu FinSys y no se envía a servicios externos.</small>
+        </div>
+        <div class="form-grid">
+          <label class="field-label">Total facturado<input id="card-statement-balance" type="number" min="1" step="1" placeholder="Ej: 806918"></label>
+          <label class="field-label">Fecha de vencimiento<input id="card-statement-due-date" type="date"></label>
         </div>
         <div class="form-divider"><span>o agrega una compra rápida</span></div>
         <div class="form-grid">

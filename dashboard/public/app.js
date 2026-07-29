@@ -316,6 +316,7 @@ function renderCards(data) {
   document.querySelector('#cards-month-spending').textContent = currency.format(data.totals.monthSpending);
   document.querySelector('#cards-count').textContent = String(data.totals.cards);
   document.querySelector('#cards-transactions').textContent = String(data.totals.transactions);
+  document.querySelector('#cards-unexplained').textContent = currency.format(data.totals.unexplained || 0);
   const availability = document.querySelector('#cards-availability');
   const integration = data.cardIntegration || data.santanderIntegration || {};
   availability.querySelector('strong').textContent = integration.mode === 'fintoc'
@@ -331,9 +332,18 @@ function renderCards(data) {
     <div><span>Gasto del mes</span><strong>${currency.format(card.month_spending)}</strong></div>
     <div><span>Cupo estimado</span><strong>${card.availableCredit == null ? 'Sin cupo informado' : currency.format(card.availableCredit)}</strong></div>
     <div><span>Próximo vencimiento</span><strong>${card.nextDueDate ? dateLabel(card.nextDueDate) : 'Sin fecha'}</strong></div>
+    <div><span>Estado facturado</span><strong>${card.statement_balance == null ? 'Sin cartola' : currency.format(card.statement_balance)}</strong></div>
+    <div><span>Último pago bancario</span><strong>${card.latestPayment ? currency.format(card.latestPayment.amount) : 'Sin pago detectado'}</strong></div>
+    <small>${card.reconciliationDifference == null
+      ? 'Importa la cartola para explicar el pago.'
+      : Number(card.reconciliationDifference) === 0
+        ? 'Pago y estado de cuenta conciliados.'
+        : `Faltan ${currency.format(card.reconciliationDifference)} por explicar.`}</small>
     <small>${card.last_imported_at ? `Última cartola: ${dateLabel(card.last_imported_at)}` : 'Aún no hay cartola importada'}</small>
     <button class="button button-secondary" data-card-pay="${card.id}" type="button">Programar pago</button>
-  </article>`).join('') : 'Agrega tu primera tarjeta.';
+  </article>`).join('') : data.debtAudit?.unexplained
+    ? `FinSys detectó un pago de tarjeta por ${currency.format(data.debtAudit.unexplained)}, pero Santander/Fintoc no entrega sus compras. Agrega la tarjeta e importa el estado de cuenta para explicarlo.`
+    : 'Agrega tu primera tarjeta.';
   document.querySelector('#card-import-card').innerHTML = data.cards.map((card) => `<option value="${card.id}">${escapeHtml(card.name)} · •••• ${escapeHtml(card.last4)}</option>`).join('');
   const tx = document.querySelector('#card-transactions');
   tx.innerHTML = data.transactions.length ? data.transactions.map((item) => {
@@ -1641,6 +1651,12 @@ document.querySelector('#new-card-button').addEventListener('click', () => {
 });
 document.querySelector('#import-card-button').addEventListener('click', async () => {
   if (!state.cards?.cards.length) { showToast('Primero agrega una tarjeta.'); elements.cardDialog.showModal(); return; }
+  const selectedCard = state.cards.cards.find((card) =>
+    card.id === document.querySelector('#card-import-card').value) || state.cards.cards[0];
+  document.querySelector('#card-statement-balance').value =
+    Math.round(selectedCard.statement_balance || state.cards.debtAudit?.latestPayment?.amount || 0) || '';
+  document.querySelector('#card-statement-due-date').value =
+    selectedCard.statement_due_date?.slice(0, 10) || selectedCard.nextDueDate || '';
   document.querySelector('#card-purchase-date').value = new Date().toLocaleDateString('en-CA');
   elements.cardImportDialog.showModal();
 });
@@ -1734,11 +1750,34 @@ elements.cardImportForm.addEventListener('submit', async (event) => {
   try {
     let transactions = [];
     const file = document.querySelector('#card-csv-file').files[0];
-    if (file) transactions = csvTransactions(await file.text());
+    if (file && (/\.pdf$/i.test(file.name) || file.type === 'application/pdf')) {
+      if (file.size > 4_500_000) throw new Error('El PDF debe pesar menos de 4,5 MB.');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 32_768) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+      }
+      const parsed = await api('/api/cards/parse-statement', {
+        method: 'POST',
+        body: JSON.stringify({ fileBase64: btoa(binary) }),
+      });
+      transactions = parsed.transactions;
+      if (parsed.statementBalance) {
+        document.querySelector('#card-statement-balance').value = parsed.statementBalance;
+      }
+      if (parsed.dueDate) document.querySelector('#card-statement-due-date').value = parsed.dueDate;
+    } else if (file) transactions = csvTransactions(await file.text());
     else transactions = [{ date: document.querySelector('#card-purchase-date').value, amount: document.querySelector('#card-purchase-amount').value, description: document.querySelector('#card-purchase-description').value }];
-    const result = await api('/api/cards/import', { method: 'POST', body: JSON.stringify({ cardId: document.querySelector('#card-import-card').value, transactions }) });
+    const result = await api('/api/cards/import', { method: 'POST', body: JSON.stringify({
+      cardId: document.querySelector('#card-import-card').value,
+      statementBalance: document.querySelector('#card-statement-balance').value,
+      statementDueDate: document.querySelector('#card-statement-due-date').value,
+      transactions,
+    }) });
     elements.cardImportForm.reset(); elements.cardImportDialog.close(); await Promise.all([loadCards(), refreshDashboard(), loadStatus()]);
-    showToast(`${result.inserted} movimientos incorporados${result.refunds ? ` · ${result.refunds} abono(s)` : ''}.`);
+    showToast(result.difference
+      ? `${result.inserted} movimientos · faltan ${currency.format(result.difference)} para cuadrar la cartola.`
+      : `${result.inserted} movimientos incorporados y cartola conciliada.`);
   } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
 });
 

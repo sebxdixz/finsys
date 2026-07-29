@@ -6,6 +6,8 @@ const { Readable } = require('node:stream');
 const { Pool } = require('pg');
 const cron = require('node-cron');
 const Holidays = require('date-holidays');
+const { PDFParse } = require('pdf-parse');
+const { parseStatementText } = require('./card-statement');
 const {
   shiftMonth,
   shiftDate,
@@ -1161,7 +1163,7 @@ async function readJson(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 5_000_000) {
+    if (size > 8_000_000) {
       const error = new Error('La solicitud es demasiado grande.');
       error.statusCode = 413;
       throw error;
@@ -1808,7 +1810,7 @@ async function cardsDashboardApi(res) {
   const currentCycle = salaryCalendarForRule(
     today, observedSalaryDates, financialPlan.paydayRule,
   ).current;
-  const [cards, fintocCards, transactions, connectedProducts] = await Promise.all([
+  const [cards, fintocCards, transactions, connectedProducts, cardPayments] = await Promise.all([
     pool.query(
       `SELECT c.id, c.account_id, c.name, c.institution_name, c.last4,
         c.credit_limit::float8, c.closing_day, c.due_day, c.payment_recipient_id,
@@ -1844,11 +1846,31 @@ async function cardsDashboardApi(res) {
        FROM accounts a JOIN fintoc_connections c ON c.id=a.connection_id
        WHERE c.active=TRUE AND a.removed_from_link=FALSE AND a.purpose<>'excluded'`,
     ),
+    pool.query(
+      `SELECT m.id, ABS(m.amount)::float8 AS amount, m.post_date, m.description
+       FROM movements m JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount<0 AND m.category='Pago tarjeta de crédito'
+         AND a.type<>'credit_card' AND a.purpose<>'excluded'
+         AND m.post_date::date BETWEEN $1::date AND $2::date
+       ORDER BY m.post_date DESC, m.id DESC`,
+      [currentCycle.start, today],
+    ),
   ]);
+  const paymentsTotal = Math.round(cardPayments.rows.reduce(
+    (sum, payment) => sum + Number(payment.amount || 0), 0,
+  ));
+  const statementTotal = Math.round(cards.rows.reduce(
+    (sum, card) => sum + Number(card.statement_balance || 0), 0,
+  ));
+  const unexplained = Math.max(Math.abs(paymentsTotal - statementTotal), 0);
+  const latestPayment = cardPayments.rows[0] || null;
   const rows = cards.rows.map((card) => ({
     ...card,
     availableCredit: card.credit_limit == null ? null : Math.max(Number(card.credit_limit) - Number(card.month_spending), 0),
     nextDueDate: card.due_day ? nextDayOfMonth(card.due_day) : null,
+    latestPayment,
+    reconciliationDifference: card.statement_balance == null || !latestPayment
+      ? null : Math.abs(Number(card.statement_balance) - Number(latestPayment.amount)),
   }));
   sendJson(res, 200, {
     cards: rows,
@@ -1865,10 +1887,18 @@ async function cardsDashboardApi(res) {
       start: currentCycle.start,
       end: currentCycle.end,
     },
+    debtAudit: {
+      paymentsTotal,
+      statementTotal,
+      unexplained,
+      latestPayment,
+      reconciled: paymentsTotal > 0 && unexplained === 0,
+    },
     totals: {
       monthSpending: rows.reduce((sum, card) => sum + Number(card.month_spending), 0),
       cards: rows.length,
       transactions: rows.reduce((sum, card) => sum + Number(card.month_transactions), 0),
+      unexplained,
     },
   });
 }
@@ -1937,9 +1967,19 @@ async function importCardTransactionsApi(req, res) {
   const body = await readJson(req);
   const cardId = String(body.cardId || '');
   const transactions = Array.isArray(body.transactions) ? body.transactions.slice(0, 3000) : [];
+  const suppliedStatementBalance = body.statementBalance === '' || body.statementBalance == null
+    ? null : Math.round(Number(body.statementBalance));
+  const statementDueDate = body.statementDueDate ? paymentDate(body.statementDueDate) : null;
   const card = await pool.query(`SELECT * FROM credit_cards WHERE id=$1 AND active=TRUE`, [cardId]);
   if (!card.rowCount || !transactions.length) {
     const error = new Error('Selecciona una tarjeta y agrega al menos una compra.');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (suppliedStatementBalance !== null
+      && (!Number.isSafeInteger(suppliedStatementBalance)
+        || suppliedStatementBalance <= 0 || suppliedStatementBalance > 100_000_000)) {
+    const error = new Error('El total facturado de la tarjeta no es válido.');
     error.statusCode = 400;
     throw error;
   }
@@ -1949,6 +1989,7 @@ async function importCardTransactionsApi(req, res) {
   let inserted = 0;
   let updated = 0;
   let refunds = 0;
+  let importedNet = 0;
   const occurrences = new Map();
   try {
     await client.query('BEGIN');
@@ -1968,6 +2009,7 @@ async function importCardTransactionsApi(req, res) {
       const movementId = `cardtx_${crypto.createHash('sha256').update(`${base}|${occurrence}`).digest('hex').slice(0, 32)}`;
       const isRefund = rawAmount < 0 || item.kind === 'refund';
       if (isRefund) refunds += 1;
+      importedNet += isRefund ? -amount : amount;
       const wasInserted = await upsertMovement(client, card.rows[0].account_id, {
         id: movementId,
         amount: isRefund ? amount : -amount,
@@ -1985,7 +2027,12 @@ async function importCardTransactionsApi(req, res) {
       if (wasInserted) inserted += 1;
       else updated += 1;
     }
-    await client.query(`UPDATE credit_cards SET last_imported_at=NOW(), updated_at=NOW() WHERE id=$1`, [cardId]);
+    const statementBalance = suppliedStatementBalance ?? Math.max(importedNet, 0);
+    await client.query(
+      `UPDATE credit_cards SET last_imported_at=NOW(), statement_balance=$2,
+       statement_due_date=COALESCE($3,statement_due_date), updated_at=NOW() WHERE id=$1`,
+      [cardId, statementBalance, statementDueDate],
+    );
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -1994,7 +2041,53 @@ async function importCardTransactionsApi(req, res) {
     client.release();
   }
   const agent = await reprocessAgent();
-  sendJson(res, 200, { ok: true, inserted, updated, refunds, agentClassified: agent.classified });
+  const statementBalance = suppliedStatementBalance ?? Math.max(importedNet, 0);
+  sendJson(res, 200, {
+    ok: true,
+    inserted,
+    updated,
+    refunds,
+    importedNet,
+    statementBalance,
+    difference: Math.abs(statementBalance - importedNet),
+    agentClassified: agent.classified,
+  });
+}
+
+async function parseCardStatementApi(req, res) {
+  const body = await readJson(req);
+  const encoded = String(body.fileBase64 || '').replace(/^data:application\/pdf;base64,/, '');
+  if (!encoded || encoded.length > 6_000_000) {
+    const error = new Error('El PDF debe pesar menos de 4,5 MB.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const data = Buffer.from(encoded, 'base64');
+  if (data.length < 5 || data.subarray(0, 4).toString() !== '%PDF') {
+    const error = new Error('El archivo seleccionado no es un PDF válido.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const parser = new PDFParse({ data });
+  let extracted;
+  try {
+    extracted = await parser.getText();
+  } catch (error) {
+    const wrapped = new Error(/password/i.test(error.message)
+      ? 'El PDF está protegido con contraseña. Descárgalo sin clave o usa CSV.'
+      : 'No pude leer el PDF de Santander.');
+    wrapped.statusCode = 400;
+    throw wrapped;
+  } finally {
+    await parser.destroy().catch(() => {});
+  }
+  const parsed = parseStatementText(extracted.text);
+  if (!parsed.transactions.length) {
+    const error = new Error('No encontré compras en el PDF. Verifica que sea el estado de cuenta detallado de la tarjeta.');
+    error.statusCode = 400;
+    throw error;
+  }
+  sendJson(res, 200, parsed);
 }
 
 async function scheduleCardPaymentApi(req, cardId, res) {
@@ -3430,6 +3523,8 @@ const server = http.createServer(async (req, res) => {
       await createCardApi(req, res);
     } else if (req.method === 'POST' && url.pathname === '/api/cards/import') {
       await importCardTransactionsApi(req, res);
+    } else if (req.method === 'POST' && url.pathname === '/api/cards/parse-statement') {
+      await parseCardStatementApi(req, res);
     } else if (req.method === 'POST' && /^\/api\/cards\/[^/]+\/schedule-payment$/.test(url.pathname)) {
       await scheduleCardPaymentApi(req, decodeURIComponent(url.pathname.split('/')[3]), res);
     } else if (req.method === 'GET' && url.pathname === '/api/payments') {

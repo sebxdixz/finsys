@@ -125,12 +125,17 @@ Cada conexión se inspecciona automáticamente. Si Fintoc entrega un producto
 banco solo entrega cuentas corrientes o vista, la tarjeta puede mantenerse por
 cartola.
 
-En ese caso, agregue una sola vez la tarjeta en **Tarjetas** y cargue el CSV de
-movimientos. El importador reconoce encabezados,
-campos entre comillas, cargos, abonos, devoluciones y cuotas; repetir una misma
-cartola no duplica las compras. FinSys toma como gasto la compra original y deja
-de contar el pago de la tarjeta desde la cuenta corriente una vez que existe
-historial de tarjeta.
+En ese caso, agregue una sola vez la tarjeta en **Tarjetas** y cargue el estado
+de cuenta en CSV o PDF. El archivo se procesa localmente. El importador reconoce
+fecha, comercio, cargos, abonos, devoluciones, cuotas, total facturado y fecha de
+vencimiento; repetir una misma cartola no duplica las compras.
+
+FinSys contrasta el total de la cartola con el pago detectado en la cuenta
+corriente y mantiene visible cualquier monto **por explicar**. La compra original
+se considera gasto; el pago bancario se presenta como pago de deuda y nunca se
+vuelve a sumar como consumo. Para Santander personas, el producto Movements de
+Fintoc entrega cuentas corrientes y vista, por lo que este flujo de cartola es el
+mecanismo para incorporar el detalle de la tarjeta.
 
 ### Pagos directos y programados
 
