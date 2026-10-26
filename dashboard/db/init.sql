@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS movements (
   classification_confidence NUMERIC(4, 3),
   classification_reason TEXT,
   suggested_category TEXT,
+  billing_status TEXT CHECK (billing_status IN ('billed', 'unbilled')),
   split_original_amount NUMERIC(18, 2),
   split_user_amount NUMERIC(18, 2),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -134,6 +135,8 @@ ALTER TABLE movements ADD COLUMN IF NOT EXISTS merchant_name TEXT;
 ALTER TABLE movements ADD COLUMN IF NOT EXISTS classification_confidence NUMERIC(4, 3);
 ALTER TABLE movements ADD COLUMN IF NOT EXISTS classification_reason TEXT;
 ALTER TABLE movements ADD COLUMN IF NOT EXISTS suggested_category TEXT;
+ALTER TABLE movements ADD COLUMN IF NOT EXISTS billing_status TEXT
+  CHECK (billing_status IN ('billed', 'unbilled'));
 ALTER TABLE movements ADD COLUMN IF NOT EXISTS split_original_amount NUMERIC(18, 2);
 ALTER TABLE movements ADD COLUMN IF NOT EXISTS split_user_amount NUMERIC(18, 2);
 
@@ -177,6 +180,7 @@ CREATE TABLE IF NOT EXISTS credit_cards (
   credit_limit BIGINT,
   closing_day INTEGER CHECK (closing_day BETWEEN 1 AND 31),
   due_day INTEGER CHECK (due_day BETWEEN 1 AND 31),
+  statement_date DATE,
   payment_recipient_id UUID REFERENCES payment_recipients(id) ON DELETE SET NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

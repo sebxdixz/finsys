@@ -465,6 +465,37 @@ code { color: var(--ink); font-weight: 700; }
 .card-meta { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 9px; }
 .card-actions { display: flex; gap: 7px; margin-top: 18px; }
 .card-transactions-panel { margin-bottom: 0; }
+.card-transactions-heading { align-items: flex-end; gap: 18px; }
+.billing-filters { display: flex; border: 1px solid var(--ink); }
+.billing-filter {
+  padding: 8px 11px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 0;
+  border-right: 1px solid var(--ink);
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.billing-filter:last-child { border-right: 0; }
+.billing-filter.is-active { color: var(--paper); background: var(--ink); }
+.billing-status {
+  display: inline-block;
+  padding: 4px 7px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--ink);
+  font: inherit;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.billing-status.is-billed { color: var(--paper); background: var(--ink); }
+.billing-status.is-unbilled { border-style: dashed; }
 .csv-import-box { padding: 14px; margin-bottom: 18px; background: var(--paper-soft); border: 1px solid var(--line); }
 .csv-import-box .field-label { margin-bottom: 6px; }
 .csv-import-box small { color: var(--muted); font-size: 9px; }
@@ -560,6 +591,9 @@ code { color: var(--ink); font-weight: 700; }
   .kpi-grid { grid-template-columns: 1fr 1fr; }
   .statement-dropzone { grid-template-columns: 1fr; }
   .statement-dropzone > small { grid-column: 1; }
+  .card-transactions-heading { align-items: stretch; }
+  .billing-filters { width: 100%; }
+  .billing-filter { flex: 1; }
   .kpi-card { margin: 0 0 -1px; }
   .date-filter { width: 100%; flex-wrap: wrap; }
   .date-filter label { flex: 1; }

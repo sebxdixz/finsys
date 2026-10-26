@@ -12,6 +12,7 @@ const state = {
   institutions: [],
   movementInstitutions: [],
   cards: null,
+  cardBillingFilter: 'all',
   cashflow: null,
   salaryDates: [],
   salaryCalendar: null,
@@ -313,9 +314,9 @@ function renderAccounts(accounts) {
 
 function renderCards(data) {
   state.cards = data;
-  document.querySelector('#cards-month-spending').textContent = currency.format(data.totals.monthSpending);
-  document.querySelector('#cards-count').textContent = String(data.totals.cards);
-  document.querySelector('#cards-transactions').textContent = String(data.totals.transactions);
+  document.querySelector('#cards-billed').textContent = currency.format(data.totals.billed || 0);
+  document.querySelector('#cards-unbilled').textContent = currency.format(data.totals.unbilled || 0);
+  document.querySelector('#cards-unbilled-count').textContent = String(data.totals.unbilledTransactions || 0);
   document.querySelector('#cards-unexplained').textContent = currency.format(data.totals.unexplained || 0);
   const availability = document.querySelector('#cards-availability');
   const integration = data.cardIntegration || data.santanderIntegration || {};
@@ -329,10 +330,11 @@ function renderCards(data) {
   list.className = data.cards.length ? 'cards-list' : 'cards-list empty-state';
   list.innerHTML = data.cards.length ? data.cards.map((card) => `<article class="card-summary">
     <div><span>${escapeHtml(card.institution_name)} · ${card.data_source === 'fintoc' ? 'Fintoc' : 'Cartola'}</span><h3>${escapeHtml(card.name)} · •••• ${escapeHtml(card.last4)}</h3></div>
-    <div><span>Gasto del mes</span><strong>${currency.format(card.month_spending)}</strong></div>
+    <div><span>Facturado</span><strong>${card.statement_balance == null ? 'Sin cartola' : currency.format(card.statement_balance)}</strong></div>
+    <div><span>Por facturar</span><strong>${currency.format(card.unbilled_spending || 0)}</strong></div>
     <div><span>Cupo estimado</span><strong>${card.availableCredit == null ? 'Sin cupo informado' : currency.format(card.availableCredit)}</strong></div>
     <div><span>Próximo vencimiento</span><strong>${card.nextDueDate ? dateLabel(card.nextDueDate) : 'Sin fecha'}</strong></div>
-    <div><span>Estado facturado</span><strong>${card.statement_balance == null ? 'Sin cartola' : currency.format(card.statement_balance)}</strong></div>
+    <div><span>Último cierre</span><strong>${card.statement_date ? dateLabel(card.statement_date) : 'Sin fecha informada'}</strong></div>
     <div><span>Último pago bancario</span><strong>${card.latestPayment ? currency.format(card.latestPayment.amount) : 'Sin pago detectado'}</strong></div>
     <small>${card.reconciliationDifference == null
       ? 'Importa la cartola para explicar el pago.'
@@ -345,11 +347,19 @@ function renderCards(data) {
     ? `FinSys detectó un pago de tarjeta por ${currency.format(data.debtAudit.unexplained)}, pero Santander/Fintoc no entrega sus compras. Agrega la tarjeta e importa el estado de cuenta para explicarlo.`
     : 'Agrega tu primera tarjeta.';
   document.querySelector('#card-import-card').innerHTML = data.cards.map((card) => `<option value="${card.id}">${escapeHtml(card.name)} · •••• ${escapeHtml(card.last4)}</option>`).join('');
+  renderCardTransactions();
+}
+
+function renderCardTransactions() {
+  const transactions = state.cards?.transactions || [];
+  const visible = state.cardBillingFilter === 'all'
+    ? transactions : transactions.filter((item) => item.billing_status === state.cardBillingFilter);
   const tx = document.querySelector('#card-transactions');
-  tx.innerHTML = data.transactions.length ? data.transactions.map((item) => {
+  tx.innerHTML = visible.length ? visible.map((item) => {
     const refund = Number(item.amount) > 0;
-    return `<tr><td>${dateLabel(item.post_date)}</td><td>${escapeHtml(item.description)}</td><td>${escapeHtml(item.card_name)}</td><td><span class="category-badge">${escapeHtml(item.category)}</span></td><td class="amount-column ${refund ? 'movement-income' : 'movement-expense'}">${refund ? '+' : '−'}${currency.format(Math.abs(item.amount))}</td></tr>`;
-  }).join('') : '<tr><td colspan="5" class="table-empty">Aún no hay compras importadas.</td></tr>';
+    const billed = item.billing_status === 'billed';
+    return `<tr><td>${dateLabel(item.post_date)}</td><td>${escapeHtml(item.description)}</td><td>${escapeHtml(item.card_name)}</td><td><button class="billing-status ${billed ? 'is-billed' : 'is-unbilled'}" data-card-billing-id="${escapeHtml(item.id)}" data-card-billing-next="${billed ? 'unbilled' : 'billed'}" type="button" title="Cambiar estado">${billed ? 'Facturado' : 'Por facturar'}</button></td><td><span class="category-badge">${escapeHtml(item.category)}</span></td><td class="amount-column ${refund ? 'movement-income' : 'movement-expense'}">${refund ? '+' : '−'}${currency.format(Math.abs(item.amount))}</td></tr>`;
+  }).join('') : `<tr><td colspan="6" class="table-empty">${transactions.length ? 'No hay movimientos con este estado.' : 'Aún no hay compras importadas.'}</td></tr>`;
 }
 
 async function loadCards() {
@@ -436,8 +446,10 @@ async function importStatementFiles(files) {
         method: 'POST',
         body: JSON.stringify({
           cardId: card.id,
+          billingStatus: 'billed',
           statementBalance: entry.parsed.statementBalance,
           statementDueDate: entry.parsed.dueDate,
+          statementDate: entry.parsed.statementDate,
           transactions: entry.parsed.transactions,
         }),
       });
@@ -1751,6 +1763,37 @@ document.querySelector('#new-card-button').addEventListener('click', () => {
 });
 const statementDropzone = document.querySelector('#statement-dropzone');
 const statementFiles = document.querySelector('#statement-files');
+const cardImportKind = document.querySelector('#card-import-kind');
+const cardStatementFields = document.querySelector('#card-statement-fields');
+const updateCardImportKind = () => {
+  cardStatementFields.hidden = cardImportKind.value !== 'billed';
+};
+document.querySelectorAll('[data-card-billing-filter]').forEach((button) => {
+  button.addEventListener('click', () => {
+    state.cardBillingFilter = button.dataset.cardBillingFilter;
+    document.querySelectorAll('[data-card-billing-filter]').forEach((item) =>
+      item.classList.toggle('is-active', item === button));
+    renderCardTransactions();
+  });
+});
+document.querySelector('#card-transactions').addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-card-billing-id]');
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await api(`/api/movements/${encodeURIComponent(button.dataset.cardBillingId)}/billing-status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ billingStatus: button.dataset.cardBillingNext }),
+    });
+    await loadCards();
+    showToast(button.dataset.cardBillingNext === 'billed'
+      ? 'Movimiento marcado como facturado.' : 'Movimiento movido a por facturar.');
+  } catch (error) {
+    showToast(error.message, true);
+    button.disabled = false;
+  }
+});
+cardImportKind.addEventListener('change', updateCardImportKind);
 document.querySelector('#statement-files-button').addEventListener('click', (event) => {
   event.stopPropagation();
   statementFiles.click();
@@ -1775,12 +1818,9 @@ statementDropzone.addEventListener('drop', (event) => {
 });
 document.querySelector('#import-card-button').addEventListener('click', async () => {
   if (!state.cards?.cards.length) { showToast('Primero agrega una tarjeta.'); elements.cardDialog.showModal(); return; }
-  const selectedCard = state.cards.cards.find((card) =>
-    card.id === document.querySelector('#card-import-card').value) || state.cards.cards[0];
-  document.querySelector('#card-statement-balance').value =
-    Math.round(selectedCard.statement_balance || state.cards.debtAudit?.latestPayment?.amount || 0) || '';
-  document.querySelector('#card-statement-due-date').value =
-    selectedCard.statement_due_date?.slice(0, 10) || selectedCard.nextDueDate || '';
+  elements.cardImportForm.reset();
+  cardImportKind.value = 'unbilled';
+  updateCardImportKind();
   document.querySelector('#card-purchase-date').value = new Date().toLocaleDateString('en-CA');
   elements.cardImportDialog.showModal();
 });
@@ -1873,6 +1913,8 @@ elements.cardImportForm.addEventListener('submit', async (event) => {
   event.preventDefault(); const errorBox = document.querySelector('#card-import-error'); errorBox.hidden = true;
   try {
     let transactions = [];
+    let billingStatus = cardImportKind.value;
+    let statementDate = document.querySelector('#card-statement-date').value;
     const file = document.querySelector('#card-csv-file').files[0];
     if (file && (/\.pdf$/i.test(file.name) || file.type === 'application/pdf')) {
       if (file.size > 4_500_000) throw new Error('El PDF debe pesar menos de 4,5 MB.');
@@ -1886,20 +1928,31 @@ elements.cardImportForm.addEventListener('submit', async (event) => {
         body: JSON.stringify({ fileBase64: btoa(binary) }),
       });
       transactions = parsed.transactions;
+      billingStatus = 'billed';
+      cardImportKind.value = 'billed';
+      updateCardImportKind();
       if (parsed.statementBalance) {
         document.querySelector('#card-statement-balance').value = parsed.statementBalance;
       }
       if (parsed.dueDate) document.querySelector('#card-statement-due-date').value = parsed.dueDate;
+      if (parsed.statementDate) {
+        statementDate = parsed.statementDate;
+        document.querySelector('#card-statement-date').value = parsed.statementDate;
+      }
     } else if (file) transactions = csvTransactions(await file.text());
     else transactions = [{ date: document.querySelector('#card-purchase-date').value, amount: document.querySelector('#card-purchase-amount').value, description: document.querySelector('#card-purchase-description').value }];
     const result = await api('/api/cards/import', { method: 'POST', body: JSON.stringify({
       cardId: document.querySelector('#card-import-card').value,
+      billingStatus,
       statementBalance: document.querySelector('#card-statement-balance').value,
       statementDueDate: document.querySelector('#card-statement-due-date').value,
+      statementDate,
       transactions,
     }) });
     elements.cardImportForm.reset(); elements.cardImportDialog.close(); await Promise.all([loadCards(), refreshDashboard(), loadStatus()]);
-    showToast(result.difference
+    showToast(result.billingStatus === 'unbilled'
+      ? `${result.inserted} movimiento(s) registrado(s) por facturar.`
+      : result.difference
       ? `${result.inserted} movimientos · faltan ${currency.format(result.difference)} para cuadrar la cartola.`
       : `${result.inserted} movimientos incorporados y cartola conciliada.`);
   } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }

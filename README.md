@@ -138,6 +138,13 @@ vuelve a sumar como consumo. Para Santander personas, el producto Movements de
 Fintoc entrega cuentas corrientes y vista, por lo que este flujo de cartola es el
 mecanismo para incorporar el detalle de la tarjeta.
 
+La vista **Tarjetas** separa además los movimientos **facturados** de los **por
+facturar**. Las compras recientes se pueden registrar inmediatamente con
+**Registrar compra por facturar** o importar desde un CSV. Cuando llegue el PDF
+del banco, FinSys reconoce los mismos movimientos, los mueve a facturados y evita
+duplicarlos. Así, una compra grande afecta el presupuesto desde el día en que se
+realiza, aunque todavía no aparezca en el estado de cuenta cerrado.
+
 ### Pagos directos y programados
 
 La pestaña **Pagos** permite guardar una cuenta destinataria, crear una obligación

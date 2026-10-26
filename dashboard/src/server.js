@@ -769,8 +769,8 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
        sender_account_last4, recipient_name, recipient_institution,
        recipient_account_last4, balance_after, raw_encrypted, merchant_key,
        merchant_name, classification_confidence, classification_reason,
-       suggested_category, updated_at, synced_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,NOW(),NOW())
+       suggested_category, billing_status, updated_at, synced_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,NOW(),NOW())
      ON CONFLICT (id) DO UPDATE SET
        account_id = EXCLUDED.account_id,
        amount = CASE
@@ -801,6 +801,7 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
        classification_confidence = CASE WHEN movements.category_source IN ('manual','split') THEN 1 ELSE EXCLUDED.classification_confidence END,
        classification_reason = CASE WHEN movements.category_source='manual' THEN 'Clasificado por ti' WHEN movements.category_source='split' THEN 'Gasto dividido por ti' ELSE EXCLUDED.classification_reason END,
        suggested_category = CASE WHEN movements.category_source IN ('manual','split') THEN NULL ELSE EXCLUDED.suggested_category END,
+       billing_status = COALESCE(EXCLUDED.billing_status, movements.billing_status),
        updated_at = NOW(), synced_at = NOW()
      RETURNING (xmax = 0) AS inserted`,
     [
@@ -837,6 +838,7 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
       classification.confidence,
       classification.reason,
       classification.suggestedCategory,
+      accountType === 'credit_card' ? (movement.billing_status || 'unbilled') : null,
     ],
   );
   return result.rows[0].inserted;
@@ -1818,10 +1820,17 @@ async function cardsDashboardApi(res) {
       `SELECT c.id, c.account_id, c.name, c.institution_name, c.last4,
         c.credit_limit::float8, c.closing_day, c.due_day, c.payment_recipient_id,
         c.data_source, c.last_imported_at, c.statement_balance::float8, c.statement_due_date,
+        c.statement_date,
         r.name AS payment_recipient_name,
         COALESCE(ABS(SUM(m.amount) FILTER (
           WHERE m.post_date::date BETWEEN $2::date AND $3::date AND m.amount<0)),0)::float8 AS month_spending,
         COUNT(m.id) FILTER (WHERE m.post_date::date BETWEEN $2::date AND $3::date)::int AS month_transactions,
+        GREATEST(COALESCE(-SUM(m.amount) FILTER (
+          WHERE m.billing_status='billed'),0),0)::float8 AS billed_spending,
+        GREATEST(COALESCE(-SUM(m.amount) FILTER (
+          WHERE m.billing_status='unbilled'),0),0)::float8 AS unbilled_spending,
+        COUNT(m.id) FILTER (WHERE m.billing_status='billed')::int AS billed_transactions,
+        COUNT(m.id) FILTER (WHERE m.billing_status='unbilled')::int AS unbilled_transactions,
         COALESCE(ABS(SUM(m.amount) FILTER (
           WHERE m.post_date::date >= $1::date AND m.amount<0)),0)::float8 AS imported_spending,
         (MIN(m.post_date) FILTER (WHERE m.post_date::date >= $1::date))::date AS history_since,
@@ -1836,7 +1845,8 @@ async function cardsDashboardApi(res) {
     pool.query(`SELECT COUNT(*)::int AS count FROM accounts WHERE type='credit_card' AND source='fintoc'`),
     pool.query(
       `SELECT m.id, m.account_id, a.name AS card_name, m.amount::float8, m.description,
-        m.post_date, m.category, m.merchant_name, m.category_source, m.needs_review
+        m.post_date, m.category, m.merchant_name, m.category_source, m.needs_review,
+        COALESCE(m.billing_status, 'unbilled') AS billing_status
        FROM movements m JOIN accounts a ON a.id=m.account_id
        WHERE a.type='credit_card' AND m.post_date::date >= $1::date
        ORDER BY m.post_date DESC, m.id DESC LIMIT 150`,
@@ -1901,6 +1911,12 @@ async function cardsDashboardApi(res) {
       monthSpending: rows.reduce((sum, card) => sum + Number(card.month_spending), 0),
       cards: rows.length,
       transactions: rows.reduce((sum, card) => sum + Number(card.month_transactions), 0),
+      billed: rows.reduce((sum, card) => sum + Number(
+        card.statement_balance ?? card.billed_spending ?? 0,
+      ), 0),
+      unbilled: rows.reduce((sum, card) => sum + Number(card.unbilled_spending), 0),
+      billedTransactions: rows.reduce((sum, card) => sum + Number(card.billed_transactions), 0),
+      unbilledTransactions: rows.reduce((sum, card) => sum + Number(card.unbilled_transactions), 0),
       unexplained,
     },
   });
@@ -1970,9 +1986,12 @@ async function importCardTransactionsApi(req, res) {
   const body = await readJson(req);
   const cardId = String(body.cardId || '');
   const transactions = Array.isArray(body.transactions) ? body.transactions.slice(0, 3000) : [];
-  const suppliedStatementBalance = body.statementBalance === '' || body.statementBalance == null
+  const billingStatus = body.billingStatus === 'unbilled' ? 'unbilled' : 'billed';
+  const suppliedStatementBalance = billingStatus === 'unbilled'
+    || body.statementBalance === '' || body.statementBalance == null
     ? null : Math.round(Number(body.statementBalance));
   const statementDueDate = body.statementDueDate ? paymentDate(body.statementDueDate) : null;
+  const statementDate = body.statementDate ? paymentDate(body.statementDate) : null;
   const card = await pool.query(`SELECT * FROM credit_cards WHERE id=$1 AND active=TRUE`, [cardId]);
   if (!card.rowCount || !transactions.length) {
     const error = new Error('Selecciona una tarjeta y agrega al menos una compra.');
@@ -2026,16 +2045,20 @@ async function importCardTransactionsApi(req, res) {
         reference_id: item.reference || null,
         comment: item.installments ? `${item.installments} cuota(s)` : null,
         source: 'manual_card_import',
+        billing_status: billingStatus,
       }, categoryRules, 'general', null, 'credit_card');
       if (wasInserted) inserted += 1;
       else updated += 1;
     }
     const statementBalance = suppliedStatementBalance ?? Math.max(importedNet, 0);
-    await client.query(
-      `UPDATE credit_cards SET last_imported_at=NOW(), statement_balance=$2,
-       statement_due_date=COALESCE($3,statement_due_date), updated_at=NOW() WHERE id=$1`,
-      [cardId, statementBalance, statementDueDate],
-    );
+    if (billingStatus === 'billed') {
+      await client.query(
+        `UPDATE credit_cards SET last_imported_at=NOW(), statement_balance=$2,
+         statement_due_date=COALESCE($3,statement_due_date),
+         statement_date=COALESCE($4,statement_date), updated_at=NOW() WHERE id=$1`,
+        [cardId, statementBalance, statementDueDate, statementDate],
+      );
+    }
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
@@ -2051,8 +2074,9 @@ async function importCardTransactionsApi(req, res) {
     updated,
     refunds,
     importedNet,
-    statementBalance,
-    difference: Math.abs(statementBalance - importedNet),
+    billingStatus,
+    statementBalance: billingStatus === 'billed' ? statementBalance : null,
+    difference: billingStatus === 'billed' ? Math.abs(statementBalance - importedNet) : null,
     agentClassified: agent.classified,
   });
 }
@@ -3278,6 +3302,29 @@ async function reviewApi(url, res) {
   sendJson(res, 200, { movements: result.rows });
 }
 
+async function updateCardBillingStatusApi(req, movementId, res) {
+  const body = await readJson(req);
+  const billingStatus = String(body.billingStatus || '');
+  if (!['billed', 'unbilled'].includes(billingStatus)) {
+    const error = new Error('El estado debe ser facturado o por facturar.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const result = await pool.query(
+    `UPDATE movements m SET billing_status=$2, updated_at=NOW()
+     FROM accounts a
+     WHERE m.id=$1 AND a.id=m.account_id AND a.type='credit_card'
+     RETURNING m.id`,
+    [movementId, billingStatus],
+  );
+  if (!result.rowCount) {
+    const error = new Error('El movimiento de tarjeta no existe.');
+    error.statusCode = 404;
+    throw error;
+  }
+  sendJson(res, 200, { ok: true, id: movementId, billingStatus });
+}
+
 async function categorizeApi(req, movementId, res) {
   const body = await readJson(req);
   const category = String(body.category || '').trim().slice(0, 80);
@@ -3504,6 +3551,8 @@ const server = http.createServer(async (req, res) => {
       await movementsApi(url, res);
     } else if (req.method === 'GET' && /^\/api\/movements\/[^/]+$/.test(url.pathname)) {
       await movementDetailApi(decodeURIComponent(url.pathname.split('/')[3]), res);
+    } else if (req.method === 'PATCH' && /^\/api\/movements\/[^/]+\/billing-status$/.test(url.pathname)) {
+      await updateCardBillingStatusApi(req, decodeURIComponent(url.pathname.split('/')[3]), res);
     } else if (req.method === 'GET' && url.pathname === '/api/accounts') {
       await accountsApi(res);
     } else if (req.method === 'PATCH' && /^\/api\/accounts\/[^/]+\/purpose$/.test(url.pathname)) {

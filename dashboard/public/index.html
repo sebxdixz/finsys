@@ -414,12 +414,12 @@
         <section class="payments-hero">
           <div>
             <p class="eyebrow">TARJETAS DE CRÉDITO</p>
-            <h2>Compra hoy, sin perder la cuenta.</h2>
-            <p class="hero-copy">Importa las compras de tus estados de cuenta, ordénalas por comercio y prepara el pago sin duplicar el gasto.</p>
+            <h2>Lo facturado y lo que viene.</h2>
+            <p class="hero-copy">Separa la deuda de la última cartola de las compras que todavía llegarán al próximo estado de cuenta.</p>
           </div>
           <div class="payment-actions">
             <button id="new-card-button" class="button button-secondary" type="button">Agregar tarjeta</button>
-            <button id="import-card-button" class="button button-primary" type="button">Agregar compras</button>
+            <button id="import-card-button" class="button button-primary" type="button">Registrar compra por facturar</button>
           </div>
         </section>
 
@@ -440,9 +440,9 @@
         </section>
 
         <section class="payment-metrics">
-          <article><span>Gasto del ciclo</span><strong id="cards-month-spending">$0</strong><small>Compras desde el último sueldo</small></article>
-          <article><span>Tarjetas</span><strong id="cards-count">0</strong><small>Activas en FinSys</small></article>
-          <article><span>Compras del ciclo</span><strong id="cards-transactions">0</strong><small>Transacciones registradas</small></article>
+          <article><span>Facturado</span><strong id="cards-billed">$0</strong><small>Últimos estados de cuenta</small></article>
+          <article><span>Por facturar</span><strong id="cards-unbilled">$0</strong><small>Entrará en una próxima cartola</small></article>
+          <article><span>Compras por facturar</span><strong id="cards-unbilled-count">0</strong><small>Movimientos todavía abiertos</small></article>
           <article><span>Pago por explicar</span><strong id="cards-unexplained">$0</strong><small>Debe cuadrar con la cartola importada</small></article>
         </section>
 
@@ -452,10 +452,17 @@
         </section>
 
         <section class="panel card-transactions-panel">
-          <div class="panel-heading"><div><p class="eyebrow">COMPRAS</p><h3>Movimientos de tarjeta</h3></div><span class="muted">También aparecen en el resumen general</span></div>
+          <div class="panel-heading card-transactions-heading">
+            <div><p class="eyebrow">COMPRAS</p><h3>Movimientos de tarjeta</h3></div>
+            <div class="billing-filters" aria-label="Filtrar movimientos por estado">
+              <button class="billing-filter is-active" data-card-billing-filter="all" type="button">Todos</button>
+              <button class="billing-filter" data-card-billing-filter="unbilled" type="button">Por facturar</button>
+              <button class="billing-filter" data-card-billing-filter="billed" type="button">Facturados</button>
+            </div>
+          </div>
           <div class="table-wrap"><table>
-            <thead><tr><th>Fecha</th><th>Comercio</th><th>Tarjeta</th><th>Categoría</th><th class="amount-column">Monto</th></tr></thead>
-            <tbody id="card-transactions"><tr><td colspan="5" class="table-empty">Aún no hay compras importadas.</td></tr></tbody>
+            <thead><tr><th>Fecha</th><th>Comercio</th><th>Tarjeta</th><th>Estado</th><th>Categoría</th><th class="amount-column">Monto</th></tr></thead>
+            <tbody id="card-transactions"><tr><td colspan="6" class="table-empty">Aún no hay compras importadas.</td></tr></tbody>
           </table></div>
         </section>
       </div>
@@ -669,11 +676,18 @@
         <button class="dialog-close" type="button" data-close-dialog="card-import-dialog" aria-label="Cerrar">×</button>
         <p class="eyebrow">COMPRAS DE TARJETA</p><h2>Agrega los gastos</h2>
         <label class="field-label">Tarjeta<select id="card-import-card" required></select></label>
+        <label class="field-label">Estado del movimiento
+          <select id="card-import-kind">
+            <option value="unbilled">Por facturar · compra reciente</option>
+            <option value="billed">Facturado · viene en una cartola</option>
+          </select>
+        </label>
         <div class="csv-import-box">
-          <label class="field-label">Importar estado de cuenta<input id="card-csv-file" type="file" accept=".csv,.pdf,text/csv,application/pdf"></label>
-          <small>Acepta CSV o PDF detallado de Santander. El archivo se procesa dentro de tu FinSys y no se envía a servicios externos.</small>
+          <label class="field-label">Importar movimientos<input id="card-csv-file" type="file" accept=".csv,.pdf,text/csv,application/pdf"></label>
+          <small>Un PDF de estado de cuenta se marcará como facturado automáticamente. También puedes cargar un CSV de movimientos por facturar.</small>
         </div>
-        <div class="form-grid">
+        <div id="card-statement-fields" class="form-grid" hidden>
+          <label class="field-label">Fecha de cierre<input id="card-statement-date" type="date"></label>
           <label class="field-label">Total facturado<input id="card-statement-balance" type="number" min="1" step="1" placeholder="Ej: 806918"></label>
           <label class="field-label">Fecha de vencimiento<input id="card-statement-due-date" type="date"></label>
         </div>
