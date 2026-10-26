@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { signedRequestValid, validateSnapshot, isCardPayment, isOpeningBalance, overlayLocalBalances } = require('../src/local-bank');
+const { signedRequestValid, validateSnapshot, isCardPayment, isOpeningBalance, overlayLocalBalances, bankReadout } = require('../src/local-bank');
 
 test('el conector rechaza firmas modificadas, vencidas y de otra ruta', () => {
   const secret = crypto.randomBytes(32).toString('hex');
@@ -60,4 +60,23 @@ test('el saldo local solo reemplaza una cuenta Santander de igual moneda y con d
   assert.equal(overlayLocalBalances([{...account, currency: 'USD'}], data)[0].available_balance, 296411);
   assert.equal(overlayLocalBalances([{...account, institution_id: 'cl_banco_estado'}], data)[0].available_balance, 296411);
   assert.equal(overlayLocalBalances([{...account, refreshed_at: '2026-10-26T12:00:00Z'}], data)[0].available_balance, 296411);
+});
+
+test('el resumen separa compras, abonos, saldo de arranque y pagos históricos por moneda', () => {
+  const base = {accountType: 'credit', last4: '9999', currency: 'CLP', date: '2026-10-01', billingStatus: 'unbilled'};
+  const data = bankReadout({records: [
+    {...base, description: 'SALDO INICIAL', amount: -999000},
+    {...base, description: 'Compra nueva', amount: -10000},
+    {...base, description: 'Reembolso', amount: 2000},
+    {...base, description: 'MONTO CANCELADO', amount: 5000, billingStatus: 'billed'},
+    {...base, description: 'Compra USD', amount: -10, currency: 'USD'},
+  ]});
+  assert.equal(data.cards[0].unbilledPurchases, 10000);
+  assert.equal(data.cards[0].unbilledCount, 1);
+  assert.equal(data.cards[0].unbilledRefunds, 2000);
+  assert.equal(data.cards[0].observedPayments, 5000);
+  assert.equal(data.cards[0].openingBalances[0].amount, 999000);
+  assert.equal(data.cards[1].unbilledPurchases, 10);
+  assert.equal(data.checkingMovementsVerified, false);
+  assert.equal('outstanding' in data.cards[0], false);
 });

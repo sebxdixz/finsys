@@ -81,4 +81,34 @@ function overlayLocalBalances(accounts, snapshot) {
   });
 }
 
-module.exports = { signedRequestValid, validateSnapshot, isCardPayment, isOpeningBalance, overlayLocalBalances };
+function bankReadout(snapshot) {
+  const groups = new Map();
+  for (const record of snapshot?.records || []) {
+    if (record.accountType !== 'credit') continue;
+    const key = `${record.last4}|${record.currency}`;
+    if (!groups.has(key)) groups.set(key, {
+      last4: record.last4, currency: record.currency,
+      unbilledPurchases: 0, unbilledCount: 0, unbilledRefunds: 0,
+      observedPayments: 0, paymentCount: 0, openingBalances: [],
+    });
+    const group = groups.get(key);
+    if (isOpeningBalance(record.description)) {
+      group.openingBalances.push({date: record.date, amount: Math.abs(record.amount)});
+    } else if (isCardPayment(record.description)) {
+      group.observedPayments += Math.abs(record.amount);
+      group.paymentCount += 1;
+    } else if (record.billingStatus === 'unbilled') {
+      if (record.amount < 0) {
+        group.unbilledPurchases += Math.abs(record.amount);
+        group.unbilledCount += 1;
+      } else group.unbilledRefunds += record.amount;
+    }
+  }
+  return {observedAt: snapshot?.observedAt || null,
+    recordCount: snapshot?.records?.length || 0,
+    checkingMovementsVerified: Boolean(snapshot?.records?.some((r) => r.accountType === 'checking'))
+      && !(snapshot?.warnings || []).includes('checking_movements_incomplete'),
+    cards: [...groups.values()]};
+}
+
+module.exports = { signedRequestValid, validateSnapshot, isCardPayment, isOpeningBalance, overlayLocalBalances, bankReadout };

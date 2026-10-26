@@ -8,7 +8,7 @@ const cron = require('node-cron');
 const Holidays = require('date-holidays');
 const { PDFParse } = require('pdf-parse');
 const { parseStatementText } = require('./card-statement');
-const { signedRequestValid, validateSnapshot, isCardPayment, isOpeningBalance, overlayLocalBalances } = require('./local-bank');
+const { signedRequestValid, validateSnapshot, isCardPayment, isOpeningBalance, overlayLocalBalances, bankReadout } = require('./local-bank');
 const {
   shiftMonth,
   shiftDate,
@@ -1936,6 +1936,7 @@ async function localBankStatusApi(res) {
     errorCode: row.error_code, imported: row.imported_count || 0, review: row.review_count || 0,
     summaries: snapshot?.summaries || [], records: snapshot?.records || [],
     warnings: snapshot?.warnings || [],
+    readout: bankReadout(snapshot),
   });
 }
 

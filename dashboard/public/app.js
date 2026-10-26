@@ -396,10 +396,26 @@ async function loadSantanderLocal() {
       }
       return `<div class="local-bank-summary"><strong>Tarjeta •••• ${escapeHtml(s.last4)} · ${escapeHtml(s.currency)}</strong><p>Pendiente de pago según el banco: <strong>${s.outstanding == null ? 'Sin confirmar' : format.format(s.outstanding)}</strong><br>Total facturado: ${s.statementTotal == null ? 'Sin informar' : format.format(s.statementTotal)} · Por facturar: ${s.unbilledTotal == null ? 'Ver detalle' : format.format(s.unbilledTotal)} · Pago mínimo: ${s.minimumPayment == null ? 'Sin informar' : format.format(s.minimumPayment)}</p></div>`;
     }).join('') : '<p>Deuda pendiente de pago: <strong>sin verificar en el banco</strong>. El total de una cartola anterior puede incluir importes que ya pagaste.</p>';
+  const readout = data.readout;
+  if (readout?.recordCount) {
+    document.querySelector('#santander-bank-summary').innerHTML += readout.cards.map((card) => {
+      const format = new Intl.NumberFormat('es-CL', {style: 'currency', currency: card.currency});
+      const opening = card.openingBalances.length
+        ? `<p>Saldo inicial mostrado por el banco: ${card.openingBalances.map((b) => format.format(b.amount)).join(', ')}. Su relación con la deuda pendiente está por verificar.</p>` : '';
+      return `<div class="local-bank-summary"><strong>Detalle confirmado · •••• ${escapeHtml(card.last4)}</strong><p>${card.unbilledCount} compras por facturar observadas: <strong>${format.format(card.unbilledPurchases)}</strong> · Abonos por facturar: ${format.format(card.unbilledRefunds)}</p><p>Pagos históricos presentes en esta vista: ${format.format(card.observedPayments)}. Falta comprobar los pagos posteriores.</p>${opening}</div>`;
+    }).join('');
+    if (!readout.checkingMovementsVerified) {
+      document.querySelector('#santander-bank-summary').innerHTML += '<p><strong>Pendiente:</strong> movimientos de cuenta corriente y conciliación de pagos recientes. El disponible después de deudas todavía es una estimación.</p>';
+    }
+  }
   document.querySelector('#santander-bank-movements').innerHTML = data.records.length
     ? [...data.records].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 500).map((r) => {
       const format = new Intl.NumberFormat('es-CL', { style: 'currency', currency: r.currency });
-      return `<tr><td>${dateLabel(r.date)}</td><td>•••• ${escapeHtml(r.last4)} · ${r.accountType === 'credit' ? 'Tarjeta' : 'Cuenta'}</td><td>${escapeHtml(r.description)}</td><td>${r.accountType === 'checking' ? 'Movimiento bancario' : r.billingStatus === 'billed' ? 'Facturado' : 'Por facturar'}</td><td class="amount-column">${format.format(r.amount)}</td></tr>`;
+      const recordLabel = r.accountType === 'checking' ? 'Movimiento bancario'
+        : /^\s*(saldo inicial|saldo anterior|saldo al cierre)/i.test(r.description) ? 'Saldo de arranque'
+        : /monto cancelado|pago (de )?tarjeta|pago recibido|abono por pago/i.test(r.description) ? 'Pago observado'
+        : r.billingStatus === 'billed' ? 'Facturado' : 'Por facturar';
+      return `<tr><td>${dateLabel(r.date)}</td><td>•••• ${escapeHtml(r.last4)} · ${r.accountType === 'credit' ? 'Tarjeta' : 'Cuenta'}</td><td>${escapeHtml(r.description)}</td><td>${recordLabel}</td><td class="amount-column">${format.format(r.amount)}</td></tr>`;
     }).join('') : '<tr><td colspan="5">Aún no hay una lectura directa.</td></tr>';
 }
 
