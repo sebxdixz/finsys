@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.dashboard.example
+!.env.santander.example
+bank-sync/.venv/
+bank-sync/private/
+debug_output/
 
 # Archivos temporales y del sistema
 *.log

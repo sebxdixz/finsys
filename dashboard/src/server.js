@@ -8,6 +8,7 @@ const cron = require('node-cron');
 const Holidays = require('date-holidays');
 const { PDFParse } = require('pdf-parse');
 const { parseStatementText } = require('./card-statement');
+const { signedRequestValid, validateSnapshot, isCardPayment, isOpeningBalance, overlayLocalBalances } = require('./local-bank');
 const {
   shiftMonth,
   shiftDate,
@@ -1312,9 +1313,10 @@ async function summaryApi(url, res) {
       [from, to],
     ),
     pool.query(
-      `SELECT COALESCE(SUM(available_balance),0)::float8 AS available
-       FROM accounts
-       WHERE purpose='primary' AND currency='CLP' AND removed_from_link=FALSE`,
+      `SELECT a.id, a.available_balance::float8, a.number_last4, a.currency,
+        a.refreshed_at, c.institution_id FROM accounts a
+       LEFT JOIN fintoc_connections c ON c.id=a.connection_id
+       WHERE a.purpose='primary' AND a.currency='CLP' AND a.removed_from_link=FALSE`,
     ),
   ]);
 
@@ -1343,7 +1345,9 @@ async function summaryApi(url, res) {
   const budget = await buildBudgetStatus(
     plan.lifestyleBudget, to, observedSalaryDates, plan.paydayRule,
   );
-  const primaryAvailableBalance = Math.round(Number(primaryBalance.rows[0]?.available || 0));
+  const primaryAvailableBalance = Math.round(overlayLocalBalances(
+    primaryBalance.rows, await latestLocalBankSnapshot(),
+  ).reduce((sum, account) => sum + Number(account.available_balance || 0), 0));
   const reservedForLiving = Math.max(Math.round(Number(budget?.remaining || 0)), 0);
   const availableFromCash = cashAvailableToSave(primaryAvailableBalance, reservedForLiving);
 
@@ -1875,7 +1879,7 @@ async function cardsDashboardApi(res) {
   const statementTotal = Math.round(cards.rows.reduce(
     (sum, card) => sum + Number(card.statement_balance || 0), 0,
   ));
-  const unexplained = Math.max(Math.abs(paymentsTotal - statementTotal), 0);
+  const unexplained = paymentsTotal > 0 ? Math.abs(paymentsTotal - statementTotal) : 0;
   const latestPayment = cardPayments.rows[0] || null;
   const rows = cards.rows.map((card) => ({
     ...card,
@@ -1920,6 +1924,167 @@ async function cardsDashboardApi(res) {
       unexplained,
     },
   });
+}
+
+async function localBankStatusApi(res) {
+  const result = await pool.query(`SELECT * FROM local_bank_sync WHERE source='santander'`);
+  const row = result.rows[0] || {};
+  const snapshot = row.payload_encrypted ? JSON.parse(decrypt(row.payload_encrypted)) : null;
+  sendJson(res, 200, {
+    status: row.status || 'not_connected', requestedAt: row.requested_at,
+    observedAt: row.observed_at, lastAttemptAt: row.last_attempt_at,
+    errorCode: row.error_code, imported: row.imported_count || 0, review: row.review_count || 0,
+    summaries: snapshot?.summaries || [], records: snapshot?.records || [],
+    warnings: snapshot?.warnings || [],
+  });
+}
+
+async function latestLocalBankSnapshot() {
+  const result = await pool.query(`SELECT payload_encrypted FROM local_bank_sync WHERE source='santander'`);
+  return result.rows[0]?.payload_encrypted ? JSON.parse(decrypt(result.rows[0].payload_encrypted)) : null;
+}
+
+async function localBankRequestApi(res) {
+  const result = await pool.query(`SELECT status FROM local_bank_sync WHERE source='santander'`);
+  if (['paused', 'session_required'].includes(result.rows[0]?.status)) {
+    sendJson(res, 409, {error: 'Conector pausado o sesión vencida. Se requiere iniciar una sesión local explícitamente.'});
+    return;
+  }
+  await pool.query(`UPDATE local_bank_sync SET requested_at=NOW() WHERE source='santander'`);
+  sendJson(res, 202, { ok: true, message: 'Lectura solicitada al conector de tu computador.' });
+}
+
+async function localBankWorkerApi(req, res, job = false) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 8_000_000) {
+      sendJson(res, 413, { error: 'La solicitud es demasiado grande.' });
+      return;
+    }
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  const path = job ? '/api/bank-sync/santander/job' : '/api/bank-sync/santander';
+  if (!signedRequestValid(encryptionSecret, req.method, path,
+    req.headers['x-bank-timestamp'], req.headers['x-bank-signature'], raw)) {
+    sendJson(res, 401, { error: 'Firma del conector inválida.' });
+    return;
+  }
+  if (job) {
+    const result = await pool.query(`SELECT requested_at FROM local_bank_sync WHERE source='santander'`);
+    sendJson(res, 200, { requested: Boolean(result.rows[0]?.requested_at) });
+    return;
+  }
+  let body;
+  try { body = JSON.parse(raw); } catch {
+    sendJson(res, 400, { error: 'JSON inválido.' });
+    return;
+  }
+  if (['running', 'waiting_credentials', 'error', 'paused', 'session_required'].includes(body.status)) {
+    await pool.query(
+      `UPDATE local_bank_sync SET status=$1,
+       last_attempt_at=CASE WHEN $1='running' THEN NOW() ELSE last_attempt_at END,
+       requested_at=CASE WHEN $1 IN ('running','paused','session_required') THEN NULL ELSE requested_at END,
+       error_code=CASE WHEN $1='error' THEN 'bank_login_or_extraction_failed'
+         WHEN $1='paused' THEN 'paused_by_user'
+         WHEN $1='session_required' THEN 'manual_session_required' ELSE NULL END
+       WHERE source='santander'`, [body.status],
+    );
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (body.status !== 'success') {
+    sendJson(res, 400, { error: 'Estado del conector inválido.' });
+    return;
+  }
+  const snapshot = validateSnapshot(body);
+  const client = await pool.connect();
+  let imported = 0;
+  let review = 0;
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT source FROM local_bank_sync WHERE source='santander' FOR UPDATE`);
+    const cards = await client.query(
+      `SELECT * FROM credit_cards WHERE active=TRUE AND LOWER(institution_name) LIKE '%santander%'`,
+    );
+    const rules = await client.query(`SELECT description_key, category FROM category_rules`);
+    const categoryRules = new Map(rules.rows.map((r) => [r.description_key, r.category]));
+    const occurrences = new Map();
+    const matched = new Set();
+    // Billed takes precedence if a bank includes the same charge in both views during a close.
+    const records = [...snapshot.records].sort((a, b) => (a.billingStatus === 'billed' ? -1 : 1)
+      - (b.billingStatus === 'billed' ? -1 : 1));
+    for (const record of records) {
+      if (record.accountType !== 'credit' || isCardPayment(record.description)
+          || isOpeningBalance(record.description)) continue;
+      const matches = cards.rows.filter((c) => c.last4 === record.last4);
+      // USD is retained in the bank feed, never mixed with a CLP card's spending.
+      if (matches.length !== 1 || record.currency !== 'CLP') { review += 1; continue; }
+      const card = matches[0];
+      const descriptionKey = normalizeText(record.description).replace(/\s+/g, ' ').trim();
+      const base = `${card.id}|${record.date}|${normalizeText(record.description)}|${Math.abs(record.amount)}`;
+      const occurrenceKey = `${base}|${record.billingStatus}|${record.amount > 0 ? 'credit' : 'debit'}`;
+      const occurrence = (occurrences.get(occurrenceKey) || 0) + 1;
+      occurrences.set(occurrenceKey, occurrence);
+      const candidates = await client.query(
+        `SELECT id, description_key, billing_status FROM movements
+         WHERE account_id=$1 AND post_date=$2::date
+           AND COALESCE(source_amount, split_original_amount, amount)=$3
+           AND COALESCE(source_type,'')<>'split_shared' ORDER BY id`,
+        [card.account_id, record.date, record.amount],
+      );
+      const exact = candidates.rows.filter((r) => r.description_key === descriptionKey);
+      if (exact.length >= occurrence) {
+        const existing = exact[occurrence - 1];
+        if (!matched.has(existing.id)) {
+          await client.query(`UPDATE movements SET billing_status=$2, updated_at=NOW() WHERE id=$1`,
+            [existing.id, record.billingStatus]);
+          matched.add(existing.id);
+        }
+        continue;
+      }
+      if (candidates.rows.some((r) => r.description_key !== descriptionKey)) {
+        review += 1;
+        continue;
+      }
+      // A billed row may be an installment of an already imported full purchase.
+      // Preserve the observed row for review instead of counting both amounts as expenses.
+      if (record.billingStatus === 'billed') { review += 1; continue; }
+      const nearby = await client.query(
+        `SELECT id FROM movements WHERE account_id=$1 AND description_key=$2
+         AND post_date BETWEEN ($3::date - 3) AND ($3::date + 3)
+         AND COALESCE(source_type,'')<>'split_shared'`,
+        [card.account_id, descriptionKey, record.date],
+      );
+      if (nearby.rowCount) { review += 1; continue; }
+      // Keep the same identity as CSV/PDF imports so later statements reuse the movement.
+      const id = `cardtx_${crypto.createHash('sha256').update(`${base}|${occurrence}`).digest('hex').slice(0, 32)}`;
+      if (matched.has(id)) continue;
+      const collision = await client.query(`SELECT id FROM movements WHERE id=$1`, [id]);
+      if (collision.rowCount) { review += 1; continue; }
+      const inserted = await upsertMovement(client, card.account_id, {
+        id, amount: record.amount, currency: record.currency, description: record.description,
+        post_date: record.date, transaction_date: record.date, pending: false,
+        status: 'confirmed', type: 'card_purchase', billing_status: record.billingStatus,
+        source: 'santander_local',
+      }, categoryRules, 'general', 'cl_banco_santander', 'credit_card');
+      matched.add(id);
+      if (inserted) imported += 1;
+    }
+    await client.query(
+      `UPDATE local_bank_sync SET status=$5, observed_at=$1, payload_encrypted=$2,
+       error_code=NULL, imported_count=$3, review_count=$4 WHERE source='santander'`,
+      [snapshot.observedAt, encrypt(JSON.stringify(snapshot)), imported, review,
+        snapshot.warnings.length ? 'partial' : 'success'],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+  sendJson(res, 200, { ok: true, imported, review });
 }
 
 async function createCardApi(req, res) {
@@ -2827,7 +2992,7 @@ async function accountsApi(res) {
       LEFT JOIN fintoc_connections c ON c.id=a.connection_id
       WHERE a.removed_from_link=FALSE ORDER BY a.name`,
   );
-  sendJson(res, 200, { accounts: result.rows });
+  sendJson(res, 200, { accounts: overlayLocalBalances(result.rows, await latestLocalBankSnapshot()) });
 }
 
 async function updateAccountPurposeApi(req, accountId, res) {
@@ -3571,6 +3736,14 @@ const server = http.createServer(async (req, res) => {
       await reprocessAgentApi(res);
     } else if (req.method === 'GET' && url.pathname === '/api/cards') {
       await cardsDashboardApi(res);
+    } else if (req.method === 'GET' && url.pathname === '/api/bank-sync/santander/status') {
+      await localBankStatusApi(res);
+    } else if (req.method === 'POST' && url.pathname === '/api/bank-sync/santander/request') {
+      await localBankRequestApi(res);
+    } else if (req.method === 'GET' && url.pathname === '/api/bank-sync/santander/job') {
+      await localBankWorkerApi(req, res, true);
+    } else if (req.method === 'POST' && url.pathname === '/api/bank-sync/santander') {
+      await localBankWorkerApi(req, res);
     } else if (req.method === 'POST' && url.pathname === '/api/cards') {
       await createCardApi(req, res);
     } else if (req.method === 'POST' && url.pathname === '/api/cards/import') {

@@ -145,6 +145,12 @@ del banco, FinSys reconoce los mismos movimientos, los mueve a facturados y evit
 duplicarlos. Así, una compra grande afecta el presupuesto desde el día en que se
 realiza, aunque todavía no aparezca en el estado de cuenta cerrado.
 
+También está disponible la [lectura local de Santander](bank-sync/README.md):
+consulta facturados, por facturar y movimientos bancarios desde un navegador
+local y conserva evidencia de pagos. Las claves se configuran en el archivo
+privado `.env.santander`; la interfaz muestra cuándo se consultó el banco y
+distingue la deuda pendiente confirmada del total de una cartola importada.
+
 ### Pagos directos y programados
 
 La pestaña **Pagos** permite guardar una cuenta destinataria, crear una obligación

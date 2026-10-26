@@ -428,6 +428,22 @@
           <span>Las compras se incorporan desde un CSV del banco o mediante carga rápida. El pago de la tarjeta se concilia aparte.</span>
         </div>
 
+        <section class="panel local-bank-panel">
+          <div class="panel-heading">
+            <div><p class="eyebrow">LECTURA DIRECTA</p><h3>Santander en tu computador</h3></div>
+            <button id="santander-sync-button" class="button button-secondary" type="button">Actualizar Santander</button>
+          </div>
+          <p id="santander-sync-status" role="status">Conector pendiente de configuración.</p>
+          <div id="santander-bank-summary"></div>
+          <details>
+            <summary>Ver movimientos leídos del banco, incluidos pagos y abonos</summary>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Fecha</th><th>Cuenta</th><th>Detalle</th><th>Estado</th><th class="amount-column">Monto</th></tr></thead>
+              <tbody id="santander-bank-movements"><tr><td colspan="5">Aún no hay una lectura directa.</td></tr></tbody>
+            </table></div>
+          </details>
+        </section>
+
         <section id="statement-dropzone" class="statement-dropzone" tabindex="0" role="button" aria-label="Importar estados de cuenta">
           <input id="statement-files" type="file" accept=".pdf,.csv,application/pdf,text/csv" multiple hidden>
           <div>

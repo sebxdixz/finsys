@@ -433,6 +433,10 @@ code { color: var(--ink); font-weight: 700; }
 .payment-safety { padding: 12px; margin: 0 0 17px; color: var(--muted); background: var(--paper-soft); border-left: 3px solid var(--ink); font-size: 10px; }
 
 .cards-panel { margin-bottom: 38px; }
+.local-bank-panel { margin: 24px 0; }
+.local-bank-panel > p, .local-bank-panel details { font-size: 12px; line-height: 1.6; }
+.local-bank-panel summary { cursor: pointer; margin: 16px 0; }
+.local-bank-summary { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .statement-dropzone {
   display: grid;
   grid-template-columns: 1fr auto;

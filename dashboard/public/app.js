@@ -302,7 +302,7 @@ function renderAccounts(accounts) {
       </div>
       <strong>${currency.format(account.available_balance || 0)}</strong>
       <small>${escapeHtml(account.name || account.official_name || 'Cuenta bancaria')} · ${escapeHtml(account.type || 'Cuenta')} · ${escapeHtml(account.currency || 'CLP')}</small>
-      <small>${account.refresh_status === 'interrupted' ? 'Atención: actualización interrumpida' : account.refreshed_at ? `Actualizada ${dateLabel(account.refreshed_at)}` : 'Sin actualización confirmada'}</small>
+      <small>${account.balance_source === 'santander_local' ? `Saldo consultado directamente ${dateLabel(account.refreshed_at)}` : account.refresh_status === 'interrupted' ? 'Atención: actualización interrumpida' : account.refreshed_at ? `Actualizada ${dateLabel(account.refreshed_at)}` : 'Sin actualización confirmada'}</small>
       <label class="account-purpose-control">Uso en FinSys
         <select data-account-purpose="${escapeHtml(account.id)}" aria-label="Uso de ${escapeHtml(account.name || 'la cuenta')}">
           ${accountPurposeOptions(account.purpose)}
@@ -330,7 +330,7 @@ function renderCards(data) {
   list.className = data.cards.length ? 'cards-list' : 'cards-list empty-state';
   list.innerHTML = data.cards.length ? data.cards.map((card) => `<article class="card-summary">
     <div><span>${escapeHtml(card.institution_name)} · ${card.data_source === 'fintoc' ? 'Fintoc' : 'Cartola'}</span><h3>${escapeHtml(card.name)} · •••• ${escapeHtml(card.last4)}</h3></div>
-    <div><span>Facturado</span><strong>${card.statement_balance == null ? 'Sin cartola' : currency.format(card.statement_balance)}</strong></div>
+    <div><span>Última cartola importada</span><strong>${card.statement_balance == null ? 'Sin cartola' : currency.format(card.statement_balance)}</strong></div>
     <div><span>Por facturar</span><strong>${currency.format(card.unbilled_spending || 0)}</strong></div>
     <div><span>Cupo estimado</span><strong>${card.availableCredit == null ? 'Sin cupo informado' : currency.format(card.availableCredit)}</strong></div>
     <div><span>Próximo vencimiento</span><strong>${card.nextDueDate ? dateLabel(card.nextDueDate) : 'Sin fecha'}</strong></div>
@@ -367,7 +367,52 @@ async function loadCards() {
   renderCards(data);
   if (!state.payments) await loadPayments();
   document.querySelector('#card-payment-recipient').innerHTML = '<option value="">Vincular después</option>' + state.payments.recipients.map((r) => `<option value="${r.id}">${escapeHtml(r.name)} · ${escapeHtml(r.institution_name)}</option>`).join('');
+  await loadSantanderLocal();
 }
+
+async function loadSantanderLocal() {
+  const data = await api('/api/bank-sync/santander/status');
+  const labels = {
+    not_connected: 'Aún no hay una lectura directa. Configura el conector local para consultar el banco.',
+    waiting_credentials: 'Conector preparado. Esperando las credenciales en el archivo privado local.',
+    running: 'Leyendo Santander. Si aparece una validación bancaria, complétala en la ventana local.',
+    error: 'La lectura no se completó. Revisa el acceso bancario y pulsa Actualizar para reintentar.',
+    success: 'Lectura completada.',
+    partial: 'Lectura parcial: se consultaron tarjetas y saldos; faltan movimientos de cuenta para verificar todos los pagos.',
+    paused: 'Conector pausado. Los ingresos automáticos están desactivados; se conserva la última lectura.',
+    session_required: 'La sesión bancaria venció. El conector no volverá a ingresar automáticamente.',
+  };
+  const stale = data.observedAt && Date.now() - new Date(data.observedAt).getTime() > 86400000;
+  const age = data.observedAt ? ` Última consulta: ${dateLabel(data.observedAt)}${stale ? ' · datos desactualizados' : ''}.` : '';
+  const queue = data.requestedAt ? ' Actualización solicitada; esperando al conector local.' : '';
+  const review = data.review ? ` ${data.review} movimientos requieren revisión antes de incluirse en los gastos.` : '';
+  document.querySelector('#santander-sync-status').textContent = (labels[data.status] || labels.not_connected) + age + queue + review;
+  document.querySelector('#santander-sync-button').disabled = ['running', 'paused', 'session_required'].includes(data.status);
+  document.querySelector('#santander-bank-summary').innerHTML = data.summaries.length
+    ? data.summaries.map((s) => {
+      const format = new Intl.NumberFormat('es-CL', { style: 'currency', currency: s.currency });
+      if (s.accountType === 'checking') {
+        return `<div class="local-bank-summary"><strong>Cuenta •••• ${escapeHtml(s.last4)} · ${escapeHtml(s.currency)}</strong><p>Saldo disponible: <strong>${s.availableBalance == null ? 'Sin confirmar' : format.format(s.availableBalance)}</strong> · Saldo contable: ${s.currentBalance == null ? 'Sin informar' : format.format(s.currentBalance)}</p></div>`;
+      }
+      return `<div class="local-bank-summary"><strong>Tarjeta •••• ${escapeHtml(s.last4)} · ${escapeHtml(s.currency)}</strong><p>Pendiente de pago según el banco: <strong>${s.outstanding == null ? 'Sin confirmar' : format.format(s.outstanding)}</strong><br>Total facturado: ${s.statementTotal == null ? 'Sin informar' : format.format(s.statementTotal)} · Por facturar: ${s.unbilledTotal == null ? 'Ver detalle' : format.format(s.unbilledTotal)} · Pago mínimo: ${s.minimumPayment == null ? 'Sin informar' : format.format(s.minimumPayment)}</p></div>`;
+    }).join('') : '<p>Deuda pendiente de pago: <strong>sin verificar en el banco</strong>. El total de una cartola anterior puede incluir importes que ya pagaste.</p>';
+  document.querySelector('#santander-bank-movements').innerHTML = data.records.length
+    ? [...data.records].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 500).map((r) => {
+      const format = new Intl.NumberFormat('es-CL', { style: 'currency', currency: r.currency });
+      return `<tr><td>${dateLabel(r.date)}</td><td>•••• ${escapeHtml(r.last4)} · ${r.accountType === 'credit' ? 'Tarjeta' : 'Cuenta'}</td><td>${escapeHtml(r.description)}</td><td>${r.accountType === 'checking' ? 'Movimiento bancario' : r.billingStatus === 'billed' ? 'Facturado' : 'Por facturar'}</td><td class="amount-column">${format.format(r.amount)}</td></tr>`;
+    }).join('') : '<tr><td colspan="5">Aún no hay una lectura directa.</td></tr>';
+}
+
+document.querySelector('#santander-sync-button').addEventListener('click', async () => {
+  try {
+    await api('/api/bank-sync/santander/request', { method: 'POST', body: '{}' });
+    await loadSantanderLocal();
+    showToast('Lectura solicitada al conector local.');
+  } catch (error) { showToast(error.message, true); }
+});
+setInterval(() => {
+  if (!elements.cardsView.hidden) loadSantanderLocal().catch(() => {});
+}, 10000);
 
 async function statementFileData(file) {
   if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
