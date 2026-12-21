@@ -617,10 +617,15 @@
         <button id="review-suggestion" class="agent-suggestion" type="button" hidden></button>
         <h2>1. Elige la categoría</h2>
         <div id="category-options" class="category-options"></div>
+        <div id="review-subcategory-box" class="review-subcategory-box" hidden>
+          <span class="subcategory-heading">2. Subcategoría (opcional)</span>
+          <div id="subcategory-options" class="subcategory-options"></div>
+          <input id="review-subcategory" type="text" maxlength="80" placeholder="O escribe una subcategoría… Ej: Corte de pelo, Entradas">
+        </div>
         <label class="field-label review-note-field">
-          2. Detalle de este cobro (opcional)
-          <input id="review-note" type="text" maxlength="240" placeholder="Ej: Corte de pelo, entrada fiesta sábado, audífonos, cena con Flo…">
-          <small>Se guarda como detalle personal de este movimiento (no crea una categoría nueva) y sirve para búsquedas y análisis.</small>
+          3. Detalle puntual de este cobro (opcional)
+          <input id="review-note" type="text" maxlength="240" placeholder="Ej: Celebración Flo, entrada sábado con amigos, audífonos Sony…">
+          <small>Nota libre solo para este movimiento (no crea categoría ni se copia a otros cobros).</small>
         </label>
         <details id="custom-category-disclosure" class="custom-category-disclosure">
           <summary>+ Crear una categoría nueva (solo si ninguna sirve)</summary>
@@ -631,7 +636,7 @@
         </details>
         <label class="similar-check">
           <input id="apply-similar" type="checkbox" checked>
-          <span>Aplicar solo la categoría al mismo comercio o patrón (el detalle queda solo en este cobro)</span>
+          <span>Aplicar categoría y subcategoría al mismo comercio o patrón (el detalle queda solo en este cobro)</span>
         </label>
         <div id="review-error" class="form-error" hidden></div>
         <div class="review-actions">
@@ -840,15 +845,19 @@
           <div><dt>Estado</dt><dd id="detail-status">—</dd></div>
         </dl>
         <form id="detail-categorize-form" class="detail-categorize">
-          <label class="field-label">Detalle de este cobro
-            <input id="detail-note-input" maxlength="240" placeholder="Ej: Corte de pelo, entrada fiesta, regalo…">
-            <small>Describe qué fue exactamente este gasto; aparece primero en tu tabla y buscador.</small>
-          </label>
           <label class="field-label">Categoría
             <input id="detail-category-input" list="detail-category-options" maxlength="80" placeholder="Ej: Cuidado personal, Fiesta, Alcohol…">
             <datalist id="detail-category-options"></datalist>
           </label>
-          <label class="detail-apply-similar"><input id="detail-apply-similar" type="checkbox" checked> Aplicar la categoría (sin el detalle) a los demás movimientos de la misma persona o comercio</label>
+          <label class="field-label">Subcategoría (opcional)
+            <input id="detail-subcategory-input" list="detail-subcategory-options" maxlength="80" placeholder="Ej: Corte de pelo, Entradas, Delivery…">
+            <datalist id="detail-subcategory-options"></datalist>
+          </label>
+          <label class="field-label">Detalle puntual de este cobro
+            <input id="detail-note-input" maxlength="240" placeholder="Ej: Celebración Flo, regalo mamá, entrada sábado…">
+            <small>Aparece primero en tu tabla y buscador; nunca se copia a otros movimientos.</small>
+          </label>
+          <label class="detail-apply-similar"><input id="detail-apply-similar" type="checkbox"> Aplicar categoría y subcategoría (sin el detalle) a los demás movimientos de la misma persona o comercio</label>
           <div id="detail-categorize-error" class="form-error" hidden></div>
           <button class="button button-primary button-full" type="submit">Guardar cambios</button>
         </form>

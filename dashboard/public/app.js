@@ -6,6 +6,8 @@ const state = {
   reviewQueue: [],
   reviewIndex: 0,
   selectedCategory: '',
+  selectedSubcategory: '',
+  expandedCategories: {},
   reviewPromptShown: false,
   historyInitialized: false,
   payments: null,
@@ -51,6 +53,27 @@ const reviewCategories = [
   'Otros gastos',
 ];
 
+const subcategoriesByCategory = {
+  'Supermercado': ['Despensa', 'Minimarket', 'Aseo', 'Verdulería'],
+  'Comida y delivery': ['Delivery', 'Restaurante', 'Café / snack', 'Almuerzo trabajo'],
+  'Alcohol': ['Botillería', 'Bar / trago', 'Vino / cerveza'],
+  'Fiesta': ['Entradas', 'Disco / club', 'Carrete', 'After office', 'Guardarropía', 'Previa'],
+  'Transporte': ['Uber / app', 'Metro / Bip', 'Bencina', 'Estacionamiento / peaje'],
+  'Cuidado personal': ['Corte de pelo', 'Barbería', 'Skincare / estética', 'Peluquería'],
+  'Salud': ['Farmacia', 'Médico / exámenes', 'Gimnasio / deporte', 'Dental / óptica'],
+  'Ropa': ['Ropa', 'Zapatillas / calzado', 'Accesorios'],
+  'Compras y Tiendas': ['Tecnología', 'Hogar', 'Online', 'Equipamiento'],
+  'Servicios': ['Internet / teléfono', 'Luz / agua / gas', 'Gastos comunes', 'Trámites'],
+  'Vivienda': ['Arriendo / dividendo', 'Mantención', 'Muebles'],
+  'Suscripciones': ['IA / APIs', 'Streaming', 'Software / nube', 'Apps'],
+  'Entretención': ['Cine / conciertos', 'Videojuegos', 'Salidas', 'Hobbies'],
+  'Escalada': ['Mensualidad / entrada', 'Equipo'],
+  'Viajes': ['Pasajes', 'Alojamiento', 'Comida viaje', 'Transporte viaje'],
+  'Regalos': ['Cumpleaños', 'Pareja', 'Familia', 'Amigos'],
+  'Educación': ['Cursos', 'Libros', 'Universidad'],
+  'Mascotas': ['Comida', 'Veterinario', 'Accesorios'],
+};
+
 const elements = {
   dialog: document.querySelector('#fintoc-dialog'),
   configureButton: document.querySelector('#configure-button'),
@@ -80,6 +103,9 @@ const elements = {
   reviewAmount: document.querySelector('#review-amount'),
   reviewMeta: document.querySelector('#review-meta'),
   categoryOptions: document.querySelector('#category-options'),
+  reviewSubcategoryBox: document.querySelector('#review-subcategory-box'),
+  subcategoryOptions: document.querySelector('#subcategory-options'),
+  reviewSubcategory: document.querySelector('#review-subcategory'),
   reviewNote: document.querySelector('#review-note'),
   customCategoryDisclosure: document.querySelector('#custom-category-disclosure'),
   customCategory: document.querySelector('#custom-category'),
@@ -323,7 +349,7 @@ function renderNightlife(data) {
             <strong>${escapeHtml(item.name)}</strong>
             <small class="muted">
               <span class="nightlife-pill ${isAlcohol ? 'pill-alcohol' : 'pill-fiesta'}">${escapeHtml(item.bucket)}</span>
-              ${item.category !== item.bucket ? ` · ${escapeHtml(item.category)}` : ''} · ${item.count} compra(s)
+              ${item.subcategory ? ` · ${escapeHtml(item.subcategory)}` : (item.category !== item.bucket ? ` · ${escapeHtml(item.category)}` : '')} · ${item.count} compra(s)
             </small>
           </div>
           <strong class="nightlife-culprit-amount">−${currency.format(item.total)}</strong>
@@ -332,7 +358,7 @@ function renderNightlife(data) {
   }
 }
 
-function renderCategories(rows) {
+function renderCategories(rows, subRows = []) {
   const container = document.querySelector('#category-chart');
   state.categories = rows.map((row) => row.category);
   elements.categoryFilter.innerHTML = '<option value="">Todas las categorías</option>'
@@ -342,14 +368,49 @@ function renderCategories(rows) {
     container.textContent = 'Aún no hay gastos categorizados.';
     return;
   }
+  const subsByCat = new Map();
+  for (const sub of (Array.isArray(subRows) ? subRows : [])) {
+    if (!sub.category || !sub.subcategory) continue;
+    if (!subsByCat.has(sub.category)) subsByCat.set(sub.category, []);
+    subsByCat.get(sub.category).push(sub);
+  }
   const max = Math.max(...rows.map((row) => Number(row.total)), 1);
   container.className = 'category-chart';
-  container.innerHTML = rows.slice(0, 9).map((row) => `
-    <div class="category-row">
-      <span class="category-name">${escapeHtml(row.category)}</span>
-      <div class="category-track"><div class="category-fill" style="width:${Math.max((Number(row.total) / max) * 100, 2)}%"></div></div>
-      <span class="category-amount">${compactCurrency.format(row.total)}</span>
-    </div>`).join('');
+  container.innerHTML = rows.slice(0, 10).map((row) => {
+    const subs = subsByCat.get(row.category) || [];
+    const hasSubs = subs.length > 0;
+    const expanded = hasSubs && Boolean(state.expandedCategories[row.category]);
+    const catMax = Math.max(Number(row.total), 1);
+    const subHtml = expanded ? `
+      <div class="subcategory-breakdown">
+        ${subs.map((sub) => `
+          <div class="subcategory-row">
+            <span class="subcategory-name">↳ ${escapeHtml(sub.subcategory)} <small class="muted">(${sub.count})</small></span>
+            <div class="category-track subcategory-track"><div class="category-fill subcategory-fill" style="width:${Math.max((Number(sub.total) / catMax) * 100, 3)}%"></div></div>
+            <span class="category-amount">${compactCurrency.format(sub.total)}</span>
+          </div>`).join('')}
+      </div>` : '';
+    return `
+      <div class="category-group">
+        <div class="category-row${hasSubs ? ' category-row-expandable' : ''}" ${hasSubs ? `data-toggle-cat="${escapeHtml(row.category)}" role="button" tabindex="0"` : ''}>
+          <span class="category-name">${hasSubs ? `<span class="cat-chevron">${expanded ? '▾' : '▸'}</span>` : ''}${escapeHtml(row.category)}</span>
+          <div class="category-track"><div class="category-fill" style="width:${Math.max((Number(row.total) / max) * 100, 2)}%"></div></div>
+          <span class="category-amount">${compactCurrency.format(row.total)}</span>
+        </div>
+        ${subHtml}
+      </div>`;
+  }).join('');
+  container.querySelectorAll('[data-toggle-cat]').forEach((el) => {
+    const toggle = () => {
+      const cat = el.dataset.toggleCat;
+      state.expandedCategories[cat] = !state.expandedCategories[cat];
+      renderCategories(rows, subRows);
+    };
+    el.addEventListener('click', toggle);
+    el.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
+    });
+  });
 }
 
 const accountPurposes = [
@@ -680,7 +741,10 @@ function renderMovements(movements) {
       <tr class="movement-row" data-movement-id="${escapeHtml(movement.id)}" tabindex="0">
         <td>${escapeHtml(dateLabel(movement.post_date))}</td>
         <td>${descHtml}</td>
-        <td><span class="category-badge">${escapeHtml(movement.category)}</span></td>
+        <td>
+          <span class="category-badge">${escapeHtml(movement.category)}</span>
+          ${movement.subcategory ? `<span class="subcategory-tag">${escapeHtml(movement.subcategory)}</span>` : ''}
+        </td>
         <td>${escapeHtml(movement.account_name || movement.account_id)}</td>
         <td class="movement-amount ${income ? 'movement-income' : 'movement-expense'}">${income ? '+' : '−'}${currency.format(Math.abs(movement.amount))}</td>
       </tr>`;
@@ -704,7 +768,8 @@ async function openMovementDetail(movementId) {
     const amount = document.querySelector('#detail-amount');
     amount.textContent = `${income ? '+' : '−'}${currency.format(Math.abs(movement.amount))}`;
     amount.className = income ? 'movement-income' : 'movement-expense';
-    document.querySelector('#detail-category').textContent = movement.category;
+    document.querySelector('#detail-category').textContent = movement.subcategory
+      ? `${movement.category} · ${movement.subcategory}` : movement.category;
     document.querySelector('#detail-post-date').textContent = dateLabel(movement.post_date);
     document.querySelector('#detail-transaction-date').textContent = fullDateTimeLabel(movement.transaction_date);
     document.querySelector('#detail-account').textContent = `${movement.account_name || 'Cuenta'} •••• ${movement.own_account_last4 || '—'}`;
@@ -724,8 +789,12 @@ async function openMovementDetail(movementId) {
         .filter((category, index, list) => list.indexOf(category) === index)
         .map((category) => `<option value="${escapeHtml(category)}"></option>`).join('');
     document.querySelector('#detail-note-input').value = movement.user_note || '';
-    document.querySelector('#detail-category-input').value =
+    const detailCatInput = document.querySelector('#detail-category-input');
+    const detailSubInput = document.querySelector('#detail-subcategory-input');
+    detailCatInput.value =
       movement.category && movement.category !== 'Sin clasificar' ? movement.category : '';
+    populateDetailSubcategoryOptions(detailCatInput.value);
+    detailSubInput.value = movement.subcategory || '';
     document.querySelector('#detail-apply-similar').checked = false;
     document.querySelector('#detail-categorize-error').hidden = true;
     document.querySelector('#movement-detail-dialog').showModal();
@@ -826,7 +895,7 @@ async function loadSummary() {
   }
 
   renderMonthly(summary.monthly);
-  renderCategories(summary.categories);
+  renderCategories(summary.categories, summary.subcategories);
   renderNightlife(summary.nightlife);
   renderAccounts(accounts.accounts);
 }
@@ -1349,6 +1418,41 @@ function chosenCategory() {
   return elements.customCategory.value.trim() || state.selectedCategory;
 }
 
+function chosenSubcategory() {
+  return (elements.reviewSubcategory?.value || '').trim() || state.selectedSubcategory;
+}
+
+function populateDetailSubcategoryOptions(category) {
+  const datalist = document.querySelector('#detail-subcategory-options');
+  if (!datalist) return;
+  const list = subcategoriesByCategory[category] || [];
+  datalist.innerHTML = list.map((sub) => `<option value="${escapeHtml(sub)}"></option>`).join('');
+}
+
+function renderSubcategoryChoices(category) {
+  if (!elements.reviewSubcategoryBox || !elements.subcategoryOptions) return;
+  if (!category) {
+    elements.reviewSubcategoryBox.hidden = true;
+    elements.subcategoryOptions.innerHTML = '';
+    return;
+  }
+  elements.reviewSubcategoryBox.hidden = false;
+  const list = subcategoriesByCategory[category] || [];
+  elements.subcategoryOptions.innerHTML = list.map((sub) =>
+    `<button class="subcategory-choice${state.selectedSubcategory === sub ? ' selected' : ''}" type="button" data-subcategory="${escapeHtml(sub)}">${escapeHtml(sub)}</button>`,
+  ).join('');
+  elements.subcategoryOptions.querySelectorAll('.subcategory-choice').forEach((button) => {
+    button.addEventListener('click', () => {
+      const next = button.dataset.subcategory;
+      state.selectedSubcategory = state.selectedSubcategory === next ? '' : next;
+      if (elements.reviewSubcategory) elements.reviewSubcategory.value = state.selectedSubcategory;
+      elements.subcategoryOptions.querySelectorAll('.subcategory-choice').forEach((item) => {
+        item.classList.toggle('selected', item.dataset.subcategory === state.selectedSubcategory);
+      });
+    });
+  });
+}
+
 function updateReviewSubmit() {
   elements.saveCategory.disabled = !chosenCategory();
 }
@@ -1363,9 +1467,12 @@ function renderReviewItem() {
     return;
   }
   state.selectedCategory = '';
+  state.selectedSubcategory = movement.subcategory || '';
   elements.customCategory.value = '';
+  if (elements.reviewSubcategory) elements.reviewSubcategory.value = movement.subcategory || '';
   if (elements.reviewNote) elements.reviewNote.value = movement.user_note || '';
   if (elements.customCategoryDisclosure) elements.customCategoryDisclosure.open = false;
+  renderSubcategoryChoices('');
   elements.reviewError.hidden = true;
   elements.splitSection.hidden = true;
   elements.splitUserAmount.value = '';
@@ -1379,10 +1486,13 @@ function renderReviewItem() {
     suggestion.textContent = `Sugerencia del agente: ${movement.suggested_category} · ${Math.round(Number(movement.classification_confidence || 0) * 100)}% · Aceptar`;
     suggestion.onclick = () => {
       state.selectedCategory = movement.suggested_category;
+      state.selectedSubcategory = '';
+      if (elements.reviewSubcategory) elements.reviewSubcategory.value = '';
       elements.customCategory.value = '';
       elements.categoryOptions.querySelectorAll('.category-choice').forEach((item) => {
         item.classList.toggle('selected', item.dataset.category === movement.suggested_category);
       });
+      renderSubcategoryChoices(state.selectedCategory);
       updateReviewSubmit();
     };
   } else {
@@ -1395,9 +1505,12 @@ function renderReviewItem() {
   elements.categoryOptions.querySelectorAll('.category-choice').forEach((button) => {
     button.addEventListener('click', () => {
       state.selectedCategory = button.dataset.category;
+      state.selectedSubcategory = '';
+      if (elements.reviewSubcategory) elements.reviewSubcategory.value = '';
       elements.customCategory.value = '';
       elements.categoryOptions.querySelectorAll('.category-choice').forEach((item) => item.classList.remove('selected'));
       button.classList.add('selected');
+      renderSubcategoryChoices(state.selectedCategory);
       updateReviewSubmit();
     });
   });
@@ -1523,8 +1636,21 @@ elements.customCategory.addEventListener('input', () => {
   if (elements.customCategory.value.trim()) {
     state.selectedCategory = '';
     elements.categoryOptions.querySelectorAll('.category-choice').forEach((item) => item.classList.remove('selected'));
+    renderSubcategoryChoices(elements.customCategory.value.trim());
   }
   updateReviewSubmit();
+});
+if (elements.reviewSubcategory) {
+  elements.reviewSubcategory.addEventListener('input', () => {
+    const val = elements.reviewSubcategory.value.trim();
+    state.selectedSubcategory = val;
+    elements.subcategoryOptions?.querySelectorAll('.subcategory-choice').forEach((item) => {
+      item.classList.toggle('selected', item.dataset.subcategory === val);
+    });
+  });
+}
+document.querySelector('#detail-category-input')?.addEventListener('input', (event) => {
+  populateDetailSubcategoryOptions(event.target.value.trim());
 });
 
 elements.toggleSplit.addEventListener('click', () => {
@@ -1577,10 +1703,11 @@ elements.reviewForm.addEventListener('submit', async (event) => {
   elements.saveCategory.disabled = true;
   elements.saveCategory.textContent = 'Guardando…';
   try {
+    const subcategory = chosenSubcategory();
     const note = elements.reviewNote ? elements.reviewNote.value.trim() : '';
     const result = await api(`/api/movements/${encodeURIComponent(movement.id)}/category`, {
       method: 'POST',
-      body: JSON.stringify({ category, note, applySimilar: elements.applySimilar.checked }),
+      body: JSON.stringify({ category, subcategory, note, applySimilar: elements.applySimilar.checked }),
     });
     const currentKey = movement.description_key;
     if (elements.applySimilar.checked && currentKey) {
@@ -1959,6 +2086,7 @@ document.querySelector('#detail-categorize-form').addEventListener('submit', asy
   const button = event.currentTarget.querySelector('button[type="submit"]');
   const errorBox = document.querySelector('#detail-categorize-error');
   const category = document.querySelector('#detail-category-input').value.trim();
+  const subcategory = (document.querySelector('#detail-subcategory-input')?.value || '').trim();
   const note = document.querySelector('#detail-note-input').value.trim();
   errorBox.hidden = true;
   if (!category) { errorBox.textContent = 'Escribe o selecciona una categoría.'; errorBox.hidden = false; return; }
@@ -1966,12 +2094,12 @@ document.querySelector('#detail-categorize-form').addEventListener('submit', asy
   try {
     const result = await api(`/api/movements/${encodeURIComponent(state.detailMovementId)}/category`, {
       method: 'POST',
-      body: JSON.stringify({ category, note, applySimilar: document.querySelector('#detail-apply-similar').checked }),
+      body: JSON.stringify({ category, subcategory, note, applySimilar: document.querySelector('#detail-apply-similar').checked }),
     });
     document.querySelector('#movement-detail-dialog').close();
     showToast(result.affected > 1
       ? `Guardado: ${result.affected} movimientos actualizados.`
-      : 'Categoría y detalle guardados.');
+      : 'Categoría, subcategoría y detalle guardados.');
     await refreshDashboard();
   } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
   finally { button.disabled = false; }

@@ -929,7 +929,7 @@ async function reconcileInternalTransfers() {
 async function reprocessAgent() {
   const [pending, financialPlan] = await Promise.all([pool.query(
     `SELECT m.id, m.amount::float8, m.description, m.merchant_key, a.purpose, c.institution_id,
-       r.category AS learned_category
+       r.category AS learned_category, r.subcategory AS learned_subcategory
      FROM movements m JOIN accounts a ON a.id=m.account_id
      LEFT JOIN fintoc_connections c ON c.id=a.connection_id
      LEFT JOIN category_rules r ON r.description_key=m.description_key
@@ -941,6 +941,7 @@ async function reprocessAgent() {
     const classification = movement.learned_category
       ? {
         category: movement.learned_category,
+        subcategory: movement.learned_subcategory || null,
         needsReview: false,
         confidence: 1,
         reason: 'Regla exacta recuperada de una clasificación anterior',
@@ -953,10 +954,12 @@ async function reprocessAgent() {
       `UPDATE movements SET suggested_category=$2, classification_confidence=$3,
        classification_reason=$4,
        category=CASE WHEN $5=FALSE THEN $6 ELSE category END,
+       subcategory=CASE WHEN $5=FALSE AND $8::text IS NOT NULL THEN $8 ELSE subcategory END,
        category_source=CASE WHEN $5=FALSE THEN $7 ELSE category_source END,
        needs_review=$5, updated_at=NOW() WHERE id=$1`,
       [movement.id, classification.suggestedCategory, classification.confidence,
-        classification.reason, classification.needsReview, classification.category, resolvedSource],
+        classification.reason, classification.needsReview, classification.category,
+        resolvedSource, classification.subcategory || null],
     );
     if (!classification.needsReview) obvious += 1;
   }
@@ -1221,7 +1224,7 @@ async function summaryApi(url, res) {
   const nlAllParam = nightlifeCycleCte.values.length + 3;
   const nlStartParam = nightlifeCycleCte.values.length + 4;
   const nlToParam = nightlifeCycleCte.values.length + 5;
-  const [totals, categories, monthly, allTimeTotals, coverage, topLeakMerchants, savingsFlow,
+  const [totals, categories, subcategories, monthly, allTimeTotals, coverage, topLeakMerchants, savingsFlow,
     primaryBalance, nightlifePeriod, nightlifeAllTime, nightlifeMonthly, nightlifeMerchants] = await Promise.all([
     pool.query(
       `WITH card_start AS (
@@ -1255,6 +1258,17 @@ async function summaryApi(url, res) {
          AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
            'Pago tarjeta de crédito','Pago de deuda')
        GROUP BY m.category ORDER BY total DESC`,
+      [from, to],
+    ),
+    pool.query(
+      `SELECT m.category, m.subcategory, ABS(SUM(m.amount))::float8 AS total, COUNT(*)::int AS count
+       FROM movements m JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount < 0 AND m.post_date::date BETWEEN $1 AND $2 AND a.purpose<>'excluded'
+         AND m.subcategory IS NOT NULL AND m.subcategory <> ''
+         AND m.category NOT IN ('Gasto Compartido','Ahorro','Transferencia entre cuentas propias',
+           'Pago tarjeta de crédito','Pago de deuda')
+       GROUP BY m.category, m.subcategory
+       ORDER BY m.category, total DESC`,
       [from, to],
     ),
     pool.query(
@@ -1382,13 +1396,14 @@ async function summaryApi(url, res) {
       `SELECT COALESCE(NULLIF(m.merchant_name, ''), m.description, 'Sin especificar') AS name,
         CASE WHEN m.category = ANY($3::text[]) THEN 'Alcohol' ELSE 'Fiesta' END AS bucket,
         m.category,
+        m.subcategory,
         ABS(SUM(m.amount))::float8 AS total,
         COUNT(*)::int AS count
        FROM movements m JOIN accounts a ON a.id=m.account_id
        WHERE m.amount < 0 AND m.post_date::date BETWEEN $1 AND $2
          AND a.purpose<>'excluded'
          AND m.category = ANY($4::text[])
-       GROUP BY 1, 2, m.category
+       GROUP BY 1, 2, m.category, m.subcategory
        ORDER BY total DESC
        LIMIT 6`,
       [from, to, ALCOHOL_CATEGORIES, NIGHTLIFE_CATEGORIES],
@@ -1475,6 +1490,7 @@ async function summaryApi(url, res) {
     monthlyAvg,
     allTimeTotals: allTimeTotals.rows[0],
     categories: categories.rows,
+    subcategories: subcategories.rows,
     monthly: monthly.rows,
     coverage: coverageData,
     topLeakMerchants: topLeakMerchants.rows,
@@ -3128,7 +3144,7 @@ async function movementsApi(url, res) {
   const search = (url.searchParams.get('search') || '').slice(0, 100);
   const result = await pool.query(
     `SELECT m.id, m.account_id, a.name AS account_name, m.amount::float8, m.currency,
-      m.description, m.user_note, m.post_date, m.transaction_date, m.pending, m.flow_type, m.category
+      m.description, m.user_note, m.subcategory, m.post_date, m.transaction_date, m.pending, m.flow_type, m.category
      FROM movements m JOIN accounts a ON a.id=m.account_id
      WHERE m.post_date::date BETWEEN $1 AND $2
        AND a.purpose<>'excluded'
@@ -3136,6 +3152,7 @@ async function movementsApi(url, res) {
        AND ($4='' OR m.category=$4)
        AND ($5='' OR m.description ILIKE '%' || $5 || '%'
          OR COALESCE(m.user_note, '') ILIKE '%' || $5 || '%'
+         OR COALESCE(m.subcategory, '') ILIKE '%' || $5 || '%'
          OR COALESCE(m.merchant_name, '') ILIKE '%' || $5 || '%')
      ORDER BY m.post_date DESC, m.id DESC LIMIT $6`,
     [from, to, flowType, category, search, limit],
@@ -3145,7 +3162,7 @@ async function movementsApi(url, res) {
 
 async function movementDetailApi(movementId, res) {
   const result = await pool.query(
-    `SELECT m.id, m.amount::float8, m.currency, m.description, m.user_note, m.post_date,
+    `SELECT m.id, m.amount::float8, m.currency, m.description, m.user_note, m.subcategory, m.post_date,
       m.transaction_date, m.pending, m.source_type, m.flow_type, m.category,
       m.reference_id, m.bank_comment, m.sender_name, m.sender_institution,
       m.sender_account_last4, m.recipient_name, m.recipient_institution,
@@ -3635,7 +3652,7 @@ async function configStatusApi(res) {
 async function reviewApi(url, res) {
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 500);
   const result = await pool.query(
-    `SELECT m.id, m.amount::float8, m.currency, m.description, m.user_note, m.post_date,
+    `SELECT m.id, m.amount::float8, m.currency, m.description, m.user_note, m.subcategory, m.post_date,
       m.description_key, m.merchant_key, m.merchant_name, m.suggested_category,
       m.classification_confidence::float8, m.classification_reason, a.name AS account_name
      FROM movements m JOIN accounts a ON a.id=m.account_id
@@ -3672,6 +3689,8 @@ async function updateCardBillingStatusApi(req, movementId, res) {
 async function categorizeApi(req, movementId, res) {
   const body = await readJson(req);
   const category = String(body.category || '').trim().slice(0, 80);
+  const hasSubcategory = Object.prototype.hasOwnProperty.call(body, 'subcategory');
+  const subcategory = hasSubcategory ? (String(body.subcategory || '').trim().slice(0, 80) || null) : undefined;
   const hasNote = Object.prototype.hasOwnProperty.call(body, 'note');
   const userNote = hasNote ? (String(body.note || '').trim().slice(0, 240) || null) : undefined;
   const applySimilar = body.applySimilar !== false;
@@ -3690,7 +3709,7 @@ async function categorizeApi(req, movementId, res) {
   try {
     await client.query('BEGIN');
     const movement = await client.query(
-      `SELECT id, description_key, merchant_key, amount::float8, user_note FROM movements WHERE id=$1 FOR UPDATE`,
+      `SELECT id, description_key, merchant_key, amount::float8, user_note, subcategory FROM movements WHERE id=$1 FOR UPDATE`,
       [movementId],
     );
     if (!movement.rowCount) {
@@ -3702,25 +3721,30 @@ async function categorizeApi(req, movementId, res) {
     const merchantKey = movement.rows[0].merchant_key;
     const isExpense = Number(movement.rows[0].amount) < 0;
     const nextNote = hasNote ? userNote : movement.rows[0].user_note;
+    const nextSubcategory = hasSubcategory ? subcategory : movement.rows[0].subcategory;
     await client.query(
       `UPDATE movements SET category=$2,
-       user_note=$3,
+       subcategory=$3,
+       user_note=$4,
        category_source=CASE WHEN split_original_amount IS NOT NULL THEN 'split' ELSE 'manual' END,
        needs_review=FALSE,
        classification_confidence=1, classification_reason='Clasificado por ti', suggested_category=NULL, updated_at=NOW()
        WHERE id=$1`,
-      [movementId, category, nextNote],
+      [movementId, category, nextSubcategory, nextNote],
     );
     let affected = 1;
     if (applySimilar && descriptionKey) {
       await client.query(
-        `INSERT INTO category_rules (description_key, category, updated_at)
-         VALUES ($1,$2,NOW())
-         ON CONFLICT (description_key) DO UPDATE SET category=EXCLUDED.category, updated_at=NOW()`,
-        [descriptionKey, category],
+        `INSERT INTO category_rules (description_key, category, subcategory, updated_at)
+         VALUES ($1,$2,$3,NOW())
+         ON CONFLICT (description_key) DO UPDATE SET category=EXCLUDED.category,
+           subcategory=COALESCE(EXCLUDED.subcategory, category_rules.subcategory),
+           updated_at=NOW()`,
+        [descriptionKey, category, nextSubcategory],
       );
       const similar = await client.query(
         `UPDATE movements SET category=$2,
+         subcategory=CASE WHEN $5::text IS NOT NULL THEN $5 ELSE subcategory END,
          category_source=CASE WHEN split_original_amount IS NOT NULL THEN 'split' ELSE 'manual' END,
          needs_review=FALSE,
          classification_confidence=1, classification_reason='Clasificado por ti', suggested_category=NULL, updated_at=NOW()
@@ -3729,12 +3753,12 @@ async function categorizeApi(req, movementId, res) {
            AND (description_key=$1::text OR ($3::text IS NOT NULL AND LENGTH($3::text)>=4
            AND $3::text NOT IN ('compra nacional','compra internacional') AND merchant_key=$3::text))
          RETURNING id`,
-        [descriptionKey, category, merchantKey, isExpense],
+        [descriptionKey, category, merchantKey, isExpense, nextSubcategory],
       );
       affected = similar.rowCount;
     }
     await client.query('COMMIT');
-    sendJson(res, 200, { ok: true, affected, category, note: nextNote });
+    sendJson(res, 200, { ok: true, affected, category, subcategory: nextSubcategory, note: nextNote });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
