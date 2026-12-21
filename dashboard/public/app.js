@@ -27,6 +27,7 @@ const reviewCategories = [
   'Supermercado',
   'Comida y delivery',
   'Alcohol',
+  'Fiesta',
   'Transporte',
   'Servicios',
   'Vivienda',
@@ -232,6 +233,96 @@ function renderMonthly(rows) {
       <td class="amount-column">${Number(row.movement_count || 0)}</td>
     </tr>`;
   }).join('');
+}
+
+function renderNightlife(data) {
+  const panel = document.querySelector('#nightlife-panel');
+  if (!panel || !data) return;
+  const total = Number(data.combinedTotal || 0);
+  const alcohol = Number(data.alcoholTotal || 0);
+  const fiesta = Number(data.fiestaTotal || 0);
+  const allTime = data.allTime || { total: 0, alcohol: 0, fiesta: 0, count: 0 };
+
+  document.querySelector('#nightlife-total').textContent = currency.format(total);
+  document.querySelector('#nightlife-share').textContent =
+    `${data.combinedCount || 0} compra(s) · ${data.pctOfIncome || 0}% de tus ingresos`;
+  document.querySelector('#nightlife-badge').textContent = `${data.pctOfExpenses || 0}% de tus gastos`;
+  document.querySelector('#nightlife-alcohol').textContent = currency.format(alcohol);
+  document.querySelector('#nightlife-alcohol-detail').textContent =
+    `${data.alcoholCount || 0} compra(s)${total > 0 ? ` · ${Math.round((alcohol / total) * 100)}% del daño` : ''}`;
+  document.querySelector('#nightlife-fiesta').textContent = currency.format(fiesta);
+  document.querySelector('#nightlife-fiesta-detail').textContent =
+    `${data.fiestaCount || 0} compra(s)${total > 0 ? ` · ${Math.round((fiesta / total) * 100)}% del daño` : ''}`;
+  document.querySelector('#nightlife-alltime').textContent = currency.format(allTime.total || 0);
+  document.querySelector('#nightlife-worst').textContent = data.worstMonth && data.worstMonth.total > 0
+    ? `Peor mes: ${monthLabel(data.worstMonth.month)} (${currency.format(data.worstMonth.total)})`
+    : 'Peor mes: sin registros aún';
+
+  const splitWrap = document.querySelector('#nightlife-split-wrap');
+  if (total > 0) {
+    const alcPct = Math.round((alcohol / total) * 100);
+    const fiePct = 100 - alcPct;
+    splitWrap.hidden = false;
+    document.querySelector('#nightlife-split-alcohol').textContent = `Alcohol ${alcPct}% (${currency.format(alcohol)})`;
+    document.querySelector('#nightlife-split-fiesta').textContent = `Fiesta ${fiePct}% (${currency.format(fiesta)})`;
+    document.querySelector('#nightlife-split-alcohol-bar').style.width = `${alcPct}%`;
+    document.querySelector('#nightlife-split-fiesta-bar').style.width = `${fiePct}%`;
+  } else {
+    splitWrap.hidden = true;
+  }
+
+  const chart = document.querySelector('#nightlife-chart');
+  const rows = Array.isArray(data.monthly) ? data.monthly : [];
+  const hasAny = rows.some((row) => Number(row.total) > 0);
+  if (!hasAny) {
+    chart.className = 'nightlife-chart empty-state';
+    chart.textContent = 'Aún no hay gastos en Alcohol o Fiesta en este rango.';
+  } else {
+    const max = Math.max(...rows.map((row) => Number(row.total || 0)), 1);
+    const worstMonth = data.worstMonth?.month;
+    chart.className = 'nightlife-chart';
+    chart.innerHTML = rows.map((row) => {
+      const alcVal = Number(row.alcohol || 0);
+      const fieVal = Number(row.fiesta || 0);
+      const totVal = Number(row.total || 0);
+      const alcH = alcVal > 0 ? Math.max((alcVal / max) * 100, 3) : 0;
+      const fieH = fieVal > 0 ? Math.max((fieVal / max) * 100, 3) : 0;
+      const isWorst = totVal > 0 && row.month === worstMonth;
+      const tip = `${monthLabel(row.month)}: Total ${currency.format(totVal)} · Alcohol ${currency.format(alcVal)} · Fiesta ${currency.format(fieVal)}`;
+      return `
+        <div class="nightlife-col${isWorst ? ' nightlife-col-worst' : ''}" title="${escapeHtml(tip)}">
+          <span class="nightlife-col-val">${totVal > 0 ? compactCurrency.format(totVal) : '—'}</span>
+          <div class="nightlife-stack">
+            ${fieH > 0 ? `<div class="nightlife-bar nightlife-bar-fiesta" style="height:${fieH}%"></div>` : ''}
+            ${alcH > 0 ? `<div class="nightlife-bar nightlife-bar-alcohol" style="height:${alcH}%"></div>` : ''}
+          </div>
+          <span class="month-label">${escapeHtml(monthLabel(row.month))}</span>
+        </div>`;
+    }).join('');
+  }
+
+  const culprits = document.querySelector('#nightlife-culprits');
+  const top = Array.isArray(data.topMerchants) ? data.topMerchants : [];
+  if (!top.length) {
+    culprits.className = 'nightlife-culprits empty-state';
+    culprits.textContent = 'Sin movimientos de Alcohol o Fiesta en el período.';
+  } else {
+    culprits.className = 'nightlife-culprits';
+    culprits.innerHTML = top.map((item) => {
+      const isAlcohol = item.bucket === 'Alcohol';
+      return `
+        <div class="nightlife-culprit">
+          <div class="nightlife-culprit-info">
+            <strong>${escapeHtml(item.name)}</strong>
+            <small class="muted">
+              <span class="nightlife-pill ${isAlcohol ? 'pill-alcohol' : 'pill-fiesta'}">${escapeHtml(item.bucket)}</span>
+              ${item.category !== item.bucket ? ` · ${escapeHtml(item.category)}` : ''} · ${item.count} compra(s)
+            </small>
+          </div>
+          <strong class="nightlife-culprit-amount">−${currency.format(item.total)}</strong>
+        </div>`;
+    }).join('');
+  }
 }
 
 function renderCategories(rows) {
@@ -712,6 +803,7 @@ async function loadSummary() {
 
   renderMonthly(summary.monthly);
   renderCategories(summary.categories);
+  renderNightlife(summary.nightlife);
   renderAccounts(accounts.accounts);
 }
 

@@ -643,6 +643,7 @@ function classify(amount, description, merchantKey = '', purpose = 'general', in
     [['transf a', 'transf.', 'transferencia', 'transf '], 'Transferencias', 0.95],
     [['lider', 'jumbo', 'unimarc', 'tottus', 'santa isabel', 'supermercado', 'express de lider', 'netto', 'rewe', 'aldi', 'carrefour', 'mercadona', 'alcampo', 'lidl', 'edeka', 'kaufland', 'spar', 'monoprix', 'albert heijn', 'consum b.avda', 'mercato', 'roni abc', 'cba pri', 'almacen y verduleria'], 'Supermercado', 0.98],
     [['liquidos', 'la boti', 'botilleria', 'botillería', 'licoreria', 'licorería', 'vinoteca', 'booz'], 'Alcohol', 0.97],
+    [['passline', 'toliv', 'puntoticket', 'ticketmaster', 'eventrid', 'blondie', 'subterran', 'la feria', 'club paris', 'club ambar', 'club chocolate', 'club fauna', 'club eve', 'guardarropia', 'guardarropía', 'bazo onaciu', 'candelaria bar'], 'Fiesta', 0.96],
     [['pago automatico pasaje qr', 'pasaje qr', 'uber', 'cabify', 'didi', 'taxi', 'metro', 'bip', 'copec', 'shell', 'aramco', 'petrobras', 's-bahn', 'bvg', 'transdev', 'sncf', 'renfe', 'db vertrieb', 'eshop.sz.si', 'atvo spa', 'jp lpp', 'nlov', 'bolt', 'lime', 'free now', 'peaje', 'autopista', 'red movilidad', 'bkk automata', 'bcn t1', 'parking', 'estacionamiento'], 'Transporte', 0.97],
     [['pago tarjeta', 'pago t. credito', 't. credito', 'tarjeta de credito', 'pac santander', 'pago pac'], 'Pago tarjeta de crédito', 0.99],
     [['pago deuda', 'pago de deuda', 'devolucion prestamo', 'devolución préstamo', 'cuota prestamo', 'cuota préstamo'], 'Pago de deuda', 0.99],
@@ -1208,8 +1209,19 @@ async function summaryApi(url, res) {
   const monthlyCycleCte = cyclesCte(monthlyCycles);
   const monthlyFromParam = monthlyCycleCte.values.length + 1;
   const monthlyToParam = monthlyCycleCte.values.length + 2;
+  const nightlifeMinMonth = shiftMonth(lastFinancialMonth, -5);
+  const nightlifeFirstMonth = firstFinancialMonth < nightlifeMinMonth ? firstFinancialMonth : nightlifeMinMonth;
+  const nightlifeCycles = financialCycles(
+    nightlifeFirstMonth, lastFinancialMonth, observedSalaryDates, plan.paydayRule,
+  );
+  const nightlifeCycleCte = cyclesCte(nightlifeCycles);
+  const nlAlcoholParam = nightlifeCycleCte.values.length + 1;
+  const nlFiestaParam = nightlifeCycleCte.values.length + 2;
+  const nlAllParam = nightlifeCycleCte.values.length + 3;
+  const nlStartParam = nightlifeCycleCte.values.length + 4;
+  const nlToParam = nightlifeCycleCte.values.length + 5;
   const [totals, categories, monthly, allTimeTotals, coverage, topLeakMerchants, savingsFlow,
-    primaryBalance] = await Promise.all([
+    primaryBalance, nightlifePeriod, nightlifeAllTime, nightlifeMonthly, nightlifeMerchants] = await Promise.all([
     pool.query(
       `WITH card_start AS (
          SELECT MIN(m2.post_date) AS started_at FROM movements m2
@@ -1303,7 +1315,7 @@ async function summaryApi(url, res) {
        FROM movements m JOIN accounts a ON a.id=m.account_id
        WHERE m.amount < 0 AND m.post_date::date BETWEEN $1 AND $2
          AND a.purpose<>'excluded'
-         AND (m.category IN ('Comida y delivery', 'Alcohol', 'Entretención', 'Compras y Tiendas', 'Suscripciones', 'Sin clasificar') OR m.needs_review = TRUE)
+         AND (m.category IN ('Comida y delivery', 'Alcohol', 'Fiesta', 'Entretención', 'Compras y Tiendas', 'Suscripciones', 'Sin clasificar') OR m.needs_review = TRUE)
        GROUP BY 1, m.category ORDER BY total DESC LIMIT 6`,
       [from, to],
     ),
@@ -1320,6 +1332,65 @@ async function summaryApi(url, res) {
         a.refreshed_at, c.institution_id FROM accounts a
        LEFT JOIN fintoc_connections c ON c.id=a.connection_id
        WHERE a.purpose='primary' AND a.currency='CLP' AND a.removed_from_link=FALSE`,
+    ),
+    pool.query(
+      `SELECT
+        COALESCE(ABS(SUM(CASE WHEN m.category = ANY($3::text[]) THEN m.amount ELSE 0 END)), 0)::float8 AS alcohol_total,
+        COUNT(*) FILTER (WHERE m.category = ANY($3::text[]))::int AS alcohol_count,
+        COALESCE(ABS(SUM(CASE WHEN m.category = ANY($4::text[]) THEN m.amount ELSE 0 END)), 0)::float8 AS fiesta_total,
+        COUNT(*) FILTER (WHERE m.category = ANY($4::text[]))::int AS fiesta_count
+       FROM movements m JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount < 0 AND m.post_date::date BETWEEN $1 AND $2
+         AND a.purpose<>'excluded'
+         AND m.category = ANY($5::text[])`,
+      [from, to, ALCOHOL_CATEGORIES, FIESTA_CATEGORIES, NIGHTLIFE_CATEGORIES],
+    ),
+    pool.query(
+      `SELECT
+        COALESCE(ABS(SUM(CASE WHEN m.category = ANY($2::text[]) THEN m.amount ELSE 0 END)), 0)::float8 AS alcohol_total,
+        COUNT(*) FILTER (WHERE m.category = ANY($2::text[]))::int AS alcohol_count,
+        COALESCE(ABS(SUM(CASE WHEN m.category = ANY($3::text[]) THEN m.amount ELSE 0 END)), 0)::float8 AS fiesta_total,
+        COUNT(*) FILTER (WHERE m.category = ANY($3::text[]))::int AS fiesta_count
+       FROM movements m JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount < 0 AND m.post_date::date >= $1::date
+         AND a.purpose<>'excluded'
+         AND m.category = ANY($4::text[])`,
+      [SYNC_START_DATE, ALCOHOL_CATEGORIES, FIESTA_CATEGORIES, NIGHTLIFE_CATEGORIES],
+    ),
+    pool.query(
+      `WITH ${nightlifeCycleCte.sql}
+       SELECT c.month,
+        COALESCE(ABS(SUM(CASE WHEN m.category = ANY($${nlAlcoholParam}::text[]) THEN m.amount ELSE 0 END)), 0)::float8 AS alcohol,
+        COALESCE(ABS(SUM(CASE WHEN m.category = ANY($${nlFiestaParam}::text[]) THEN m.amount ELSE 0 END)), 0)::float8 AS fiesta,
+        COALESCE(ABS(SUM(m.amount)), 0)::float8 AS total,
+        COUNT(m.id)::int AS count
+       FROM cycles c
+       LEFT JOIN movements m
+         ON m.post_date::date >= c.start_date
+        AND m.post_date::date < c.next_start
+        AND m.post_date::date >= $${nlStartParam}::date
+        AND m.post_date::date <= $${nlToParam}::date
+        AND m.amount < 0
+        AND m.category = ANY($${nlAllParam}::text[])
+        AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = m.account_id AND a.purpose <> 'excluded')
+       GROUP BY c.month
+       ORDER BY c.month`,
+      [...nightlifeCycleCte.values, ALCOHOL_CATEGORIES, FIESTA_CATEGORIES, NIGHTLIFE_CATEGORIES, SYNC_START_DATE, to],
+    ),
+    pool.query(
+      `SELECT COALESCE(NULLIF(m.merchant_name, ''), m.description, 'Sin especificar') AS name,
+        CASE WHEN m.category = ANY($3::text[]) THEN 'Alcohol' ELSE 'Fiesta' END AS bucket,
+        m.category,
+        ABS(SUM(m.amount))::float8 AS total,
+        COUNT(*)::int AS count
+       FROM movements m JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount < 0 AND m.post_date::date BETWEEN $1 AND $2
+         AND a.purpose<>'excluded'
+         AND m.category = ANY($4::text[])
+       GROUP BY 1, 2, m.category
+       ORDER BY total DESC
+       LIMIT 6`,
+      [from, to, ALCOHOL_CATEGORIES, NIGHTLIFE_CATEGORIES],
     ),
   ]);
 
@@ -1354,6 +1425,46 @@ async function summaryApi(url, res) {
   const reservedForLiving = Math.max(Math.round(Number(budget?.remaining || 0)), 0);
   const availableFromCash = cashAvailableToSave(primaryAvailableBalance, reservedForLiving);
 
+  const nlPeriodRow = nightlifePeriod.rows[0] || {
+    alcohol_total: 0, alcohol_count: 0, fiesta_total: 0, fiesta_count: 0,
+  };
+  const nlAllRow = nightlifeAllTime.rows[0] || {
+    alcohol_total: 0, alcohol_count: 0, fiesta_total: 0, fiesta_count: 0,
+  };
+  const nlAlcohol = Number(nlPeriodRow.alcohol_total || 0);
+  const nlFiesta = Number(nlPeriodRow.fiesta_total || 0);
+  const nlCombined = nlAlcohol + nlFiesta;
+  const nlMonthlyRows = nightlifeMonthly.rows.map((row) => ({
+    month: row.month,
+    alcohol: Number(row.alcohol || 0),
+    fiesta: Number(row.fiesta || 0),
+    total: Number(row.total || 0),
+    count: Number(row.count || 0),
+  }));
+  const nlWorst = nlMonthlyRows.reduce(
+    (best, row) => (row.total > (best?.total || 0) ? row : best),
+    null,
+  );
+  const nightlife = {
+    alcoholTotal: nlAlcohol,
+    alcoholCount: Number(nlPeriodRow.alcohol_count || 0),
+    fiestaTotal: nlFiesta,
+    fiestaCount: Number(nlPeriodRow.fiesta_count || 0),
+    combinedTotal: nlCombined,
+    combinedCount: Number(nlPeriodRow.alcohol_count || 0) + Number(nlPeriodRow.fiesta_count || 0),
+    pctOfExpenses: totalExp > 0 ? Math.round((nlCombined / totalExp) * 1000) / 10 : 0,
+    pctOfIncome: totalInc > 0 ? Math.round((nlCombined / totalInc) * 1000) / 10 : 0,
+    allTime: {
+      alcohol: Number(nlAllRow.alcohol_total || 0),
+      fiesta: Number(nlAllRow.fiesta_total || 0),
+      total: Number(nlAllRow.alcohol_total || 0) + Number(nlAllRow.fiesta_total || 0),
+      count: Number(nlAllRow.alcohol_count || 0) + Number(nlAllRow.fiesta_count || 0),
+    },
+    worstMonth: nlWorst,
+    monthly: nlMonthlyRows,
+    topMerchants: nightlifeMerchants.rows,
+  };
+
   sendJson(res, 200, {
     from,
     to,
@@ -1366,6 +1477,7 @@ async function summaryApi(url, res) {
     monthly: monthly.rows,
     coverage: coverageData,
     topLeakMerchants: topLeakMerchants.rows,
+    nightlife,
     savings: {
       deposits,
       outflows: savingsOutflows,
@@ -1415,6 +1527,10 @@ async function buildBudgetStatus(lifestyleBudget, asOf, observedSalaryDates = []
 const FIXED_EXPENSE_CATEGORIES = ['Aporte familiar', 'Servicios', 'Suscripciones', 'Vivienda'];
 // Salidas que son patrimonio, no consumo: se muestran como fila propia del flujo.
 const INVESTMENT_CATEGORIES = ['Inversiones'];
+// Separación de alcohol y fiesta (incluye etiquetas históricas equivalentes).
+const ALCOHOL_CATEGORIES = ['Alcohol'];
+const FIESTA_CATEGORIES = ['Fiesta', 'Carrete', 'Disco', 'Guardarropia', 'Guardarropía', 'After Office'];
+const NIGHTLIFE_CATEGORIES = [...ALCOHOL_CATEGORIES, ...FIESTA_CATEGORIES];
 
 async function cashflowApi(url, res) {
   const monthsBack = Math.min(Math.max(Number(url.searchParams.get('months')) || 6, 1), 24);

@@ -373,6 +373,169 @@ code { color: var(--ink); font-weight: 700; }
 .progress-bar-fill { height: 100%; background: var(--ink); transition: width 0.3s ease; }
 
 .leaks-panel { margin-bottom: 38px; }
+
+/* Autopsia Nocturna: Alcohol + Fiesta */
+.nightlife-panel {
+  margin-bottom: 38px;
+  border-top: 3px solid #b91c1c;
+  background: linear-gradient(180deg, rgba(185, 28, 28, 0.055) 0%, var(--paper) 150px);
+}
+.nightlife-eyebrow { color: #b91c1c !important; font-weight: 700; }
+.nightlife-header-right { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.nightlife-badge {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: #b91c1c;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.alcohol-dot { background: #b91c1c; }
+.fiesta-dot { background: #d97706; }
+
+.nightlife-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+}
+.nightlife-kpi {
+  padding: 15px 16px;
+  background: var(--paper);
+  border-right: 1px solid var(--line);
+}
+.nightlife-kpi:last-child { border-right: 0; }
+.nightlife-kpi span { display: block; color: var(--muted); font-size: 11px; margin-bottom: 6px; }
+.nightlife-kpi strong { display: block; font-size: 22px; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; margin-bottom: 4px; }
+.nightlife-kpi small { color: var(--muted); font-size: 11px; }
+.nightlife-kpi-total { background: rgba(185, 28, 28, 0.045); }
+.nightlife-kpi-total strong { color: #b91c1c; font-size: 25px; }
+.nightlife-kpi-alcohol strong { color: #991b1b; }
+.nightlife-kpi-fiesta strong { color: #b45309; }
+
+.nightlife-split-wrap { margin-bottom: 22px; }
+.nightlife-split-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.nightlife-split-bar {
+  display: flex;
+  height: 11px;
+  background: #ecece9;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.nightlife-split-seg { height: 100%; transition: width 0.25s ease; }
+.alcohol-seg { background: #b91c1c; }
+.fiesta-seg {
+  background: repeating-linear-gradient(
+    -45deg,
+    #d97706,
+    #d97706 6px,
+    #b45309 6px,
+    #b45309 12px
+  );
+}
+
+.nightlife-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.85fr);
+  gap: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.nightlife-chart-wrap h4,
+.nightlife-culprits-wrap h4 {
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.nightlife-chart {
+  min-height: 230px;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 12px 4px 0;
+  border-bottom: 1px solid var(--line-strong);
+}
+.nightlife-col {
+  flex: 1;
+  min-width: 44px;
+  height: 215px;
+  display: grid;
+  grid-template-rows: auto 165px auto;
+  gap: 6px;
+  align-items: end;
+}
+.nightlife-col-val {
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.nightlife-col-worst .nightlife-col-val { color: #b91c1c; }
+.nightlife-stack {
+  height: 165px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 1px;
+}
+.nightlife-bar { width: min(36px, 78%); min-height: 3px; }
+.nightlife-bar-alcohol { background: #b91c1c; }
+.nightlife-bar-fiesta {
+  background: repeating-linear-gradient(
+    -45deg,
+    #d97706,
+    #d97706 5px,
+    #b45309 5px,
+    #b45309 10px
+  );
+}
+.nightlife-col-worst .nightlife-stack {
+  background: rgba(185, 28, 28, 0.06);
+  outline: 1px dashed rgba(185, 28, 28, 0.45);
+}
+
+.nightlife-culprits { display: flex; flex-direction: column; gap: 9px; }
+.nightlife-culprit {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  background: var(--paper-soft);
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.nightlife-culprit-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.nightlife-culprit-info strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nightlife-culprit-amount { color: #b91c1c; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nightlife-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+}
+.pill-alcohol { background: #b91c1c; }
+.pill-fiesta { background: #b45309; }
+
+@media (max-width: 900px) {
+  .nightlife-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nightlife-kpi { border-bottom: 1px solid var(--line); }
+  .nightlife-body { grid-template-columns: 1fr; }
+}
 .leaks-grid { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
 .leak-card { padding: 20px 24px; }
 .leak-card + .leak-card { border-left: 1px solid var(--line); }
