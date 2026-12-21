@@ -641,7 +641,8 @@ function classify(amount, description, merchantKey = '', purpose = 'general', in
   const rules = [
     [['inswitch'], 'Inversiones', 0.99],
     [['transf a', 'transf.', 'transferencia', 'transf '], 'Transferencias', 0.95],
-    [['lider', 'jumbo', 'unimarc', 'tottus', 'santa isabel', 'supermercado', 'express de lider', 'netto', 'rewe', 'aldi', 'carrefour', 'mercadona', 'alcampo', 'lidl', 'edeka', 'kaufland', 'spar', 'monoprix', 'albert heijn', 'liquidos', 'la boti', 'consum b.avda', 'mercato', 'roni abc', 'cba pri', 'almacen y verduleria'], 'Supermercado', 0.98],
+    [['lider', 'jumbo', 'unimarc', 'tottus', 'santa isabel', 'supermercado', 'express de lider', 'netto', 'rewe', 'aldi', 'carrefour', 'mercadona', 'alcampo', 'lidl', 'edeka', 'kaufland', 'spar', 'monoprix', 'albert heijn', 'consum b.avda', 'mercato', 'roni abc', 'cba pri', 'almacen y verduleria'], 'Supermercado', 0.98],
+    [['liquidos', 'la boti', 'botilleria', 'botillería', 'licoreria', 'licorería', 'vinoteca', 'booz'], 'Alcohol', 0.97],
     [['pago automatico pasaje qr', 'pasaje qr', 'uber', 'cabify', 'didi', 'taxi', 'metro', 'bip', 'copec', 'shell', 'aramco', 'petrobras', 's-bahn', 'bvg', 'transdev', 'sncf', 'renfe', 'db vertrieb', 'eshop.sz.si', 'atvo spa', 'jp lpp', 'nlov', 'bolt', 'lime', 'free now', 'peaje', 'autopista', 'red movilidad', 'bkk automata', 'bcn t1', 'parking', 'estacionamiento'], 'Transporte', 0.97],
     [['pago tarjeta', 'pago t. credito', 't. credito', 'tarjeta de credito', 'pac santander', 'pago pac'], 'Pago tarjeta de crédito', 0.99],
     [['pago deuda', 'pago de deuda', 'devolucion prestamo', 'devolución préstamo', 'cuota prestamo', 'cuota préstamo'], 'Pago de deuda', 0.99],
@@ -1302,7 +1303,7 @@ async function summaryApi(url, res) {
        FROM movements m JOIN accounts a ON a.id=m.account_id
        WHERE m.amount < 0 AND m.post_date::date BETWEEN $1 AND $2
          AND a.purpose<>'excluded'
-         AND (m.category IN ('Comida y delivery', 'Entretención', 'Compras y Tiendas', 'Suscripciones', 'Sin clasificar') OR m.needs_review = TRUE)
+         AND (m.category IN ('Comida y delivery', 'Alcohol', 'Entretención', 'Compras y Tiendas', 'Suscripciones', 'Sin clasificar') OR m.needs_review = TRUE)
        GROUP BY 1, m.category ORDER BY total DESC LIMIT 6`,
       [from, to],
     ),

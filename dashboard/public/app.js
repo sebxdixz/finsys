@@ -26,6 +26,7 @@ const state = {
 const reviewCategories = [
   'Supermercado',
   'Comida y delivery',
+  'Alcohol',
   'Transporte',
   'Servicios',
   'Vivienda',
