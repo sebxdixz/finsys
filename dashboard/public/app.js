@@ -29,20 +29,25 @@ const reviewCategories = [
   'Alcohol',
   'Fiesta',
   'Transporte',
-  'Servicios',
-  'Vivienda',
+  'Cuidado personal',
   'Salud',
   'Ropa',
-  'Educación',
-  'Entretención',
+  'Compras y Tiendas',
+  'Servicios',
+  'Vivienda',
   'Suscripciones',
-  'Mascotas',
+  'Entretención',
+  'Escalada',
   'Viajes',
+  'Regalos',
+  'Educación',
+  'Mascotas',
+  'Aporte familiar',
+  'Inversiones',
   'Transferencias',
   'Pago tarjeta de crédito',
   'Pago de deuda',
   'Comisiones e impuestos',
-  'Regalos',
   'Otros gastos',
 ];
 
@@ -75,6 +80,8 @@ const elements = {
   reviewAmount: document.querySelector('#review-amount'),
   reviewMeta: document.querySelector('#review-meta'),
   categoryOptions: document.querySelector('#category-options'),
+  reviewNote: document.querySelector('#review-note'),
+  customCategoryDisclosure: document.querySelector('#custom-category-disclosure'),
   customCategory: document.querySelector('#custom-category'),
   applySimilar: document.querySelector('#apply-similar'),
   reviewError: document.querySelector('#review-error'),
@@ -664,10 +671,15 @@ function renderMovements(movements) {
   }
   elements.movementsBody.innerHTML = movements.map((movement) => {
     const income = Number(movement.amount) > 0;
+    const rawDesc = movement.description || 'Movimiento bancario';
+    const pendingTag = movement.pending ? ' · Pendiente' : '';
+    const descHtml = movement.user_note
+      ? `<div class="movement-desc-note">${escapeHtml(movement.user_note)}${pendingTag}</div><div class="movement-desc-raw">${escapeHtml(rawDesc)}</div>`
+      : `${escapeHtml(rawDesc)}${pendingTag}`;
     return `
       <tr class="movement-row" data-movement-id="${escapeHtml(movement.id)}" tabindex="0">
         <td>${escapeHtml(dateLabel(movement.post_date))}</td>
-        <td>${escapeHtml(movement.description || 'Movimiento bancario')}${movement.pending ? ' · Pendiente' : ''}</td>
+        <td>${descHtml}</td>
         <td><span class="category-badge">${escapeHtml(movement.category)}</span></td>
         <td>${escapeHtml(movement.account_name || movement.account_id)}</td>
         <td class="movement-amount ${income ? 'movement-income' : 'movement-expense'}">${income ? '+' : '−'}${currency.format(Math.abs(movement.amount))}</td>
@@ -679,7 +691,16 @@ async function openMovementDetail(movementId) {
   try {
     const { movement } = await api(`/api/movements/${encodeURIComponent(movementId)}`);
     const income = Number(movement.amount) > 0;
-    document.querySelector('#detail-description').textContent = movement.description || 'Movimiento bancario';
+    const rawDesc = movement.description || 'Movimiento bancario';
+    document.querySelector('#detail-description').textContent = movement.user_note || rawDesc;
+    const bankDescEl = document.querySelector('#detail-bank-description');
+    if (movement.user_note) {
+      bankDescEl.textContent = `Glosa bancaria: ${rawDesc}`;
+      bankDescEl.hidden = false;
+    } else {
+      bankDescEl.textContent = '';
+      bankDescEl.hidden = true;
+    }
     const amount = document.querySelector('#detail-amount');
     amount.textContent = `${income ? '+' : '−'}${currency.format(Math.abs(movement.amount))}`;
     amount.className = income ? 'movement-income' : 'movement-expense';
@@ -702,7 +723,10 @@ async function openMovementDetail(movementId) {
       (income ? incomeCategories.concat(state.categories) : reviewCategories.concat(state.categories))
         .filter((category, index, list) => list.indexOf(category) === index)
         .map((category) => `<option value="${escapeHtml(category)}"></option>`).join('');
-    document.querySelector('#detail-category-input').value = '';
+    document.querySelector('#detail-note-input').value = movement.user_note || '';
+    document.querySelector('#detail-category-input').value =
+      movement.category && movement.category !== 'Sin clasificar' ? movement.category : '';
+    document.querySelector('#detail-apply-similar').checked = false;
     document.querySelector('#detail-categorize-error').hidden = true;
     document.querySelector('#movement-detail-dialog').showModal();
   } catch (error) {
@@ -1340,6 +1364,8 @@ function renderReviewItem() {
   }
   state.selectedCategory = '';
   elements.customCategory.value = '';
+  if (elements.reviewNote) elements.reviewNote.value = movement.user_note || '';
+  if (elements.customCategoryDisclosure) elements.customCategoryDisclosure.open = false;
   elements.reviewError.hidden = true;
   elements.splitSection.hidden = true;
   elements.splitUserAmount.value = '';
@@ -1551,9 +1577,10 @@ elements.reviewForm.addEventListener('submit', async (event) => {
   elements.saveCategory.disabled = true;
   elements.saveCategory.textContent = 'Guardando…';
   try {
+    const note = elements.reviewNote ? elements.reviewNote.value.trim() : '';
     const result = await api(`/api/movements/${encodeURIComponent(movement.id)}/category`, {
       method: 'POST',
-      body: JSON.stringify({ category, applySimilar: elements.applySimilar.checked }),
+      body: JSON.stringify({ category, note, applySimilar: elements.applySimilar.checked }),
     });
     const currentKey = movement.description_key;
     if (elements.applySimilar.checked && currentKey) {
@@ -1566,7 +1593,7 @@ elements.reviewForm.addEventListener('submit', async (event) => {
     elements.reviewError.textContent = error.message;
     elements.reviewError.hidden = false;
   } finally {
-    elements.saveCategory.textContent = 'Guardar categoría';
+    elements.saveCategory.textContent = 'Guardar';
     updateReviewSubmit();
   }
 });
@@ -1932,16 +1959,19 @@ document.querySelector('#detail-categorize-form').addEventListener('submit', asy
   const button = event.currentTarget.querySelector('button[type="submit"]');
   const errorBox = document.querySelector('#detail-categorize-error');
   const category = document.querySelector('#detail-category-input').value.trim();
+  const note = document.querySelector('#detail-note-input').value.trim();
   errorBox.hidden = true;
   if (!category) { errorBox.textContent = 'Escribe o selecciona una categoría.'; errorBox.hidden = false; return; }
   button.disabled = true;
   try {
     const result = await api(`/api/movements/${encodeURIComponent(state.detailMovementId)}/category`, {
       method: 'POST',
-      body: JSON.stringify({ category, applySimilar: document.querySelector('#detail-apply-similar').checked }),
+      body: JSON.stringify({ category, note, applySimilar: document.querySelector('#detail-apply-similar').checked }),
     });
     document.querySelector('#movement-detail-dialog').close();
-    showToast(`Categoría guardada: ${result.affected} movimiento(s) actualizado(s).`);
+    showToast(result.affected > 1
+      ? `Guardado: ${result.affected} movimientos actualizados.`
+      : 'Categoría y detalle guardados.');
     await refreshDashboard();
   } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
   finally { button.disabled = false; }

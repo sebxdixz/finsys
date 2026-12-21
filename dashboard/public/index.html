@@ -278,7 +278,7 @@
             <h3>Movimientos</h3>
           </div>
           <div class="movement-filters">
-            <input id="search-input" type="search" placeholder="Buscar movimiento…">
+            <input id="search-input" type="search" placeholder="Buscar por comercio o detalle…">
             <select id="type-filter">
               <option value="">Todos</option>
               <option value="Ingreso">Ingresos</option>
@@ -615,21 +615,29 @@
           <small id="review-meta">Fecha · Cuenta</small>
         </div>
         <button id="review-suggestion" class="agent-suggestion" type="button" hidden></button>
-        <h2>¿Qué tipo de gasto es?</h2>
+        <h2>1. Elige la categoría</h2>
         <div id="category-options" class="category-options"></div>
-        <label class="custom-category">
-          Otra categoría
-          <input id="custom-category" type="text" maxlength="80" placeholder="Ej: Gimnasio, regalos, seguros…">
+        <label class="field-label review-note-field">
+          2. Detalle de este cobro (opcional)
+          <input id="review-note" type="text" maxlength="240" placeholder="Ej: Corte de pelo, entrada fiesta sábado, audífonos, cena con Flo…">
+          <small>Se guarda como detalle personal de este movimiento (no crea una categoría nueva) y sirve para búsquedas y análisis.</small>
         </label>
+        <details id="custom-category-disclosure" class="custom-category-disclosure">
+          <summary>+ Crear una categoría nueva (solo si ninguna sirve)</summary>
+          <label class="custom-category">
+            Nueva categoría
+            <input id="custom-category" type="text" maxlength="80" placeholder="Ej: Seguros, Deporte…">
+          </label>
+        </details>
         <label class="similar-check">
           <input id="apply-similar" type="checkbox" checked>
-          <span>Aplicar también al mismo comercio o patrón reconocido</span>
+          <span>Aplicar solo la categoría al mismo comercio o patrón (el detalle queda solo en este cobro)</span>
         </label>
         <div id="review-error" class="form-error" hidden></div>
         <div class="review-actions">
           <button id="skip-review" class="button button-secondary" type="button">Dejar para después</button>
           <button id="toggle-split" class="button button-secondary" type="button">Dividir cuenta</button>
-          <button id="save-category" class="button button-primary" type="submit" disabled>Guardar categoría</button>
+          <button id="save-category" class="button button-primary" type="submit" disabled>Guardar</button>
         </div>
         <div id="split-section" class="split-section" hidden style="margin-top: 16px; padding: 16px; background: var(--paper-soft); border-radius: 8px;">
           <h3>Dividir Gasto Compartido</h3>
@@ -817,6 +825,7 @@
         <button class="dialog-close" type="button" data-close-dialog="movement-detail-dialog" aria-label="Cerrar">×</button>
         <p class="eyebrow">DETALLE BANCARIO</p>
         <h2 id="detail-description">Movimiento</h2>
+        <p id="detail-bank-description" class="detail-bank-description" hidden></p>
         <div class="detail-amount-row"><strong id="detail-amount">$0</strong><span id="detail-category" class="category-badge">Categoría</span></div>
         <dl class="detail-grid">
           <div><dt>Fecha contable</dt><dd id="detail-post-date">—</dd></div>
@@ -831,13 +840,17 @@
           <div><dt>Estado</dt><dd id="detail-status">—</dd></div>
         </dl>
         <form id="detail-categorize-form" class="detail-categorize">
-          <label class="field-label">Cambiar categoría
-            <input id="detail-category-input" list="detail-category-options" maxlength="80" placeholder="Ej: Mama, Reembolso, Sueldo…">
+          <label class="field-label">Detalle de este cobro
+            <input id="detail-note-input" maxlength="240" placeholder="Ej: Corte de pelo, entrada fiesta, regalo…">
+            <small>Describe qué fue exactamente este gasto; aparece primero en tu tabla y buscador.</small>
+          </label>
+          <label class="field-label">Categoría
+            <input id="detail-category-input" list="detail-category-options" maxlength="80" placeholder="Ej: Cuidado personal, Fiesta, Alcohol…">
             <datalist id="detail-category-options"></datalist>
           </label>
-          <label class="detail-apply-similar"><input id="detail-apply-similar" type="checkbox" checked> Aplicar también a los demás movimientos de la misma persona o comercio</label>
+          <label class="detail-apply-similar"><input id="detail-apply-similar" type="checkbox" checked> Aplicar la categoría (sin el detalle) a los demás movimientos de la misma persona o comercio</label>
           <div id="detail-categorize-error" class="form-error" hidden></div>
-          <button class="button button-secondary button-full" type="submit">Guardar categoría</button>
+          <button class="button button-primary button-full" type="submit">Guardar cambios</button>
         </form>
       </div>
     </dialog>

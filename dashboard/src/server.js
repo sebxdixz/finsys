@@ -649,6 +649,7 @@ function classify(amount, description, merchantKey = '', purpose = 'general', in
     [['pago deuda', 'pago de deuda', 'devolucion prestamo', 'devolución préstamo', 'cuota prestamo', 'cuota préstamo'], 'Pago de deuda', 0.99],
     [['enel', 'aguas', 'gasco', 'lipigas', 'abastible', 'internet', 'movistar', 'entel', 'wom', 'vtr', 'mundo', 'claro', 'gastos comunes', 'haulmer', 'practicatest', 'municipalidad', 'registro c'], 'Servicios', 0.97],
     [['farmacia', 'cruz verde', 'salcobrand', 'ahumada', 'dr simi', 'clinica', 'salud', 'redsalud', 'bupa', 'integramedica', 'optica', 'apotheke', 'gimnasio', 'boulder'], 'Salud', 0.97],
+    [['barberia', 'barbería', 'peluqueria', 'peluquería', 'corte de pelo', 'barbershop', 'barber '], 'Cuidado personal', 0.97],
     [['hangar bellavista'], 'Escalada', 0.99],
     [['mcdonald', 'mac donald', 'mc donalds', 'sbx', 'starbucks', 'bk ', 'five guys', 'restaurant', 'restaurante', 'cafeteria', 'rappi', 'pedidos ya', 'uber eats', 'littlecaesars', 'fuente de soda', 'guacamole', 'chicken', 'pizza', 'pasta', 'wokok', 'kfc', 'burger king', 'burgermeister', 'subway', 'dunkin', 'wendy', 'dominos', 'sushi', 'falafel', 'pekarna', 'food gmbh', 'kostlich vegan', 'double dog', 'sombreros mexikoi', 'febo ', 'flordecafe', 'kiosk', 'boulangerie', 'bistrot', 'bistro', 'pizzeria', 'trattoria', 'bakery', 'panaderia', 'supreme burger', 'takumi', 'db imbiss', 'cafe escac', 'cafe im neuen', 'brisa de mar', 'don isidro', 'la pica', 'kupak', 'herman', 'okrepcevalnica', 'los tres spa', 'niu sushi', 'pizzame', 'mrpretzels', 'morrisons', 'fabiola', 'byconejo', 'geile', 'selecta deutschland', '71823 bk', '12104-bk', 'papanato', 'koychi', 'le crobag', 'olivia doener', 'mcd mestre', 'bbq kitchen', 'susshain', 'la siesta', 'flying pig', 'joe champs', 'muddastadt', 'full apoquindo', 'ambar scl', 'roka', 'cocoshouse', 'cafe kant', 'la rein'], 'Comida y delivery', 0.96],
     [['arriendo', 'dividendo', 'hipotecario', 'sodimac', 'easy', 'homecenter', 'ikea'], 'Vivienda', 0.98],
@@ -3127,13 +3128,15 @@ async function movementsApi(url, res) {
   const search = (url.searchParams.get('search') || '').slice(0, 100);
   const result = await pool.query(
     `SELECT m.id, m.account_id, a.name AS account_name, m.amount::float8, m.currency,
-      m.description, m.post_date, m.transaction_date, m.pending, m.flow_type, m.category
+      m.description, m.user_note, m.post_date, m.transaction_date, m.pending, m.flow_type, m.category
      FROM movements m JOIN accounts a ON a.id=m.account_id
      WHERE m.post_date::date BETWEEN $1 AND $2
        AND a.purpose<>'excluded'
        AND ($3='' OR m.flow_type=$3)
        AND ($4='' OR m.category=$4)
-       AND ($5='' OR m.description ILIKE '%' || $5 || '%')
+       AND ($5='' OR m.description ILIKE '%' || $5 || '%'
+         OR COALESCE(m.user_note, '') ILIKE '%' || $5 || '%'
+         OR COALESCE(m.merchant_name, '') ILIKE '%' || $5 || '%')
      ORDER BY m.post_date DESC, m.id DESC LIMIT $6`,
     [from, to, flowType, category, search, limit],
   );
@@ -3142,7 +3145,7 @@ async function movementsApi(url, res) {
 
 async function movementDetailApi(movementId, res) {
   const result = await pool.query(
-    `SELECT m.id, m.amount::float8, m.currency, m.description, m.post_date,
+    `SELECT m.id, m.amount::float8, m.currency, m.description, m.user_note, m.post_date,
       m.transaction_date, m.pending, m.source_type, m.flow_type, m.category,
       m.reference_id, m.bank_comment, m.sender_name, m.sender_institution,
       m.sender_account_last4, m.recipient_name, m.recipient_institution,
@@ -3632,7 +3635,7 @@ async function configStatusApi(res) {
 async function reviewApi(url, res) {
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 500);
   const result = await pool.query(
-    `SELECT m.id, m.amount::float8, m.currency, m.description, m.post_date,
+    `SELECT m.id, m.amount::float8, m.currency, m.description, m.user_note, m.post_date,
       m.description_key, m.merchant_key, m.merchant_name, m.suggested_category,
       m.classification_confidence::float8, m.classification_reason, a.name AS account_name
      FROM movements m JOIN accounts a ON a.id=m.account_id
@@ -3669,9 +3672,11 @@ async function updateCardBillingStatusApi(req, movementId, res) {
 async function categorizeApi(req, movementId, res) {
   const body = await readJson(req);
   const category = String(body.category || '').trim().slice(0, 80);
+  const hasNote = Object.prototype.hasOwnProperty.call(body, 'note');
+  const userNote = hasNote ? (String(body.note || '').trim().slice(0, 240) || null) : undefined;
   const applySimilar = body.applySimilar !== false;
   if (!category) {
-    const error = new Error('Selecciona o escribe una categoría.');
+    const error = new Error('Selecciona una categoría.');
     error.statusCode = 400;
     throw error;
   }
@@ -3685,7 +3690,7 @@ async function categorizeApi(req, movementId, res) {
   try {
     await client.query('BEGIN');
     const movement = await client.query(
-      `SELECT id, description_key, merchant_key, amount::float8 FROM movements WHERE id=$1 FOR UPDATE`,
+      `SELECT id, description_key, merchant_key, amount::float8, user_note FROM movements WHERE id=$1 FOR UPDATE`,
       [movementId],
     );
     if (!movement.rowCount) {
@@ -3696,13 +3701,15 @@ async function categorizeApi(req, movementId, res) {
     const descriptionKey = movement.rows[0].description_key;
     const merchantKey = movement.rows[0].merchant_key;
     const isExpense = Number(movement.rows[0].amount) < 0;
+    const nextNote = hasNote ? userNote : movement.rows[0].user_note;
     await client.query(
       `UPDATE movements SET category=$2,
+       user_note=$3,
        category_source=CASE WHEN split_original_amount IS NOT NULL THEN 'split' ELSE 'manual' END,
        needs_review=FALSE,
        classification_confidence=1, classification_reason='Clasificado por ti', suggested_category=NULL, updated_at=NOW()
        WHERE id=$1`,
-      [movementId, category],
+      [movementId, category, nextNote],
     );
     let affected = 1;
     if (applySimilar && descriptionKey) {
@@ -3727,7 +3734,7 @@ async function categorizeApi(req, movementId, res) {
       affected = similar.rowCount;
     }
     await client.query('COMMIT');
-    sendJson(res, 200, { ok: true, affected, category });
+    sendJson(res, 200, { ok: true, affected, category, note: nextNote });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
