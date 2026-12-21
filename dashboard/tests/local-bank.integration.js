@@ -34,10 +34,39 @@ async function request(path, body, signed = false, method = 'POST') {
   });
   assert.equal(rejected.status, 401);
   const card = await request('/api/cards', { name: 'TEST', institutionName: 'Santander', last4: '9999' });
+  const planInput = {expectedSalary: 1826098, targetPercent: 25, lifestyleBudget: 426098};
+  const plan = await request('/api/plan', {...planInput, healthInsuranceMonthly: 100000});
+  assert.equal(plan.healthInsuranceMonthly, 100000);
+  assert.equal(plan.estimatedFixedExpenses, 345000);
+  const preservedPlan = await request('/api/plan', planInput);
+  assert.equal(preservedPlan.healthInsuranceMonthly, 100000);
+  const invalidPlan = await fetch(base + '/api/plan', {method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({...planInput, healthInsuranceMonthly: -1})});
+  assert.equal(invalidPlan.status, 400);
   await request('/api/cards/import', {cardId: card.id, billingStatus: 'billed', statementBalance: 1000,
     transactions: [{date: '2026-10-01', description: 'TEST ORIGINAL', amount: 1000}]});
   let cards = await request('/api/cards', null, false, 'GET');
   const original = cards.transactions[0];
+  const archived = {cardId: card.id, archiveOnly: true, statementDate: '2026-08-24',
+    statementDueDate: '2026-09-08', statementBalance: 500,
+    transactions: [{date: '2026-07-01', description: 'CUOTA HISTORICA', amount: 500,
+      installmentNumber: 2, installmentTotal: 6}]};
+  await request('/api/cards/import', archived);
+  await request('/api/cards/import', archived);
+  const history = await request('/api/cards/statements', null, false, 'GET');
+  assert.equal(history.statements.length, 1);
+  assert.equal(history.statements[0].due_date, '2026-09-08');
+  assert.equal(history.statements[0].transactions[0].installmentTotal, 6);
+  const afterArchive = await request('/api/cards', null, false, 'GET');
+  assert.equal(afterArchive.transactions.length, 1);
+  assert.equal(afterArchive.cards[0].statement_balance, 1000);
+  await request('/api/cards/import', {cardId: card.id, statementDate: '2026-10-24',
+    statementBalance: 1000, transactions: [{date: '2026-10-01', description: 'TEST ORIGINAL', amount: 1000}]});
+  await request('/api/cards/import', {...archived, archiveOnly: false,
+    transactions: [{date: '2026-10-01', description: 'TEST ORIGINAL', amount: 1000}]});
+  const afterOlder = (await request('/api/cards', null, false, 'GET')).cards[0];
+  assert.equal(afterOlder.statement_balance, 1000);
+  assert.equal(afterOlder.statement_date.slice(0, 10), '2026-10-24');
   await request(`/api/movements/${original.id}/category`, {category: 'SALUD TEST', applySimilar: false});
   const record = {last4: '9999', date: '2026-10-01', description: 'TEST ORIGINAL', amount: -1000,
     currency: 'CLP', accountType: 'credit', billingStatus: 'billed'};

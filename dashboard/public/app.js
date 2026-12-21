@@ -368,7 +368,40 @@ async function loadCards() {
   if (!state.payments) await loadPayments();
   document.querySelector('#card-payment-recipient').innerHTML = '<option value="">Vincular después</option>' + state.payments.recipients.map((r) => `<option value="${r.id}">${escapeHtml(r.name)} · ${escapeHtml(r.institution_name)}</option>`).join('');
   await loadSantanderLocal();
+  await loadStatementHistory();
 }
+
+let statementHistory = [];
+async function loadStatementHistory() {
+  const data = await api('/api/cards/statements');
+  statementHistory = data.statements;
+  const select = document.querySelector('#statement-history-period');
+  const previous = select.value;
+  select.innerHTML = statementHistory.map((s, index) =>
+    `<option value="${index}">${escapeHtml(s.statement_date)} · •••• ${escapeHtml(s.last4 || '')} · ${escapeHtml(s.currency)}</option>`).join('');
+  if (previous && statementHistory[Number(previous)]) select.value = previous;
+  renderStatementHistory();
+}
+
+function renderStatementHistory() {
+  const item = statementHistory[Number(document.querySelector('#statement-history-period').value)];
+  const summary = document.querySelector('#statement-history-summary');
+  const table = document.querySelector('#statement-history-transactions');
+  if (!item) {
+    summary.textContent = 'Aún no hay cartolas archivadas por cierre. Puedes cargar varios PDF arriba.';
+    table.innerHTML = '<tr><td colspan="4">Sin cartolas guardadas.</td></tr>';
+    return;
+  }
+  const format = new Intl.NumberFormat('es-CL', {style: 'currency', currency: item.currency});
+  const difference = item.statement_total == null ? null : Math.abs(item.statement_total - item.imported_net);
+  summary.textContent = `Cierre: ${dateOnlyLabel(item.statement_date)} · Vencimiento: ${item.due_date ? dateOnlyLabel(item.due_date) : 'no informado'} · Facturado: ${item.statement_total == null ? 'no informado' : format.format(item.statement_total)} · Detalle neto: ${format.format(item.imported_net)} · ${item.transactions.length} movimientos${difference ? ` · Diferencia por revisar: ${format.format(difference)}` : ''}.`;
+  table.innerHTML = item.transactions.map((t) => {
+    const installment = t.installmentNumber && t.installmentTotal
+      ? `${t.installmentNumber} de ${t.installmentTotal}${t.installmentTotal > t.installmentNumber ? ` · faltaban ${t.installmentTotal - t.installmentNumber}` : ' · última'}` : '—';
+    return `<tr><td>${dateOnlyLabel(t.date)}</td><td>${escapeHtml(t.description)}</td><td>${escapeHtml(installment)}</td><td class="amount-column">${format.format(t.amount)}</td></tr>`;
+  }).join('');
+}
+document.querySelector('#statement-history-period').addEventListener('change', renderStatementHistory);
 
 async function loadSantanderLocal() {
   const data = await api('/api/bank-sync/santander/status');
@@ -703,6 +736,7 @@ function renderPlan(plan) {
   document.querySelector('#profile-salary').textContent = currency.format(plan.expectedSalary || 0);
   elements.targetPercent.value = plan.targetPercent || 25;
   document.querySelector('#lifestyle-budget').value = plan.lifestyleBudget || 0;
+  document.querySelector('#health-insurance-monthly').value = plan.healthInsuranceMonthly || 0;
   document.querySelector('#payday-rule').value = plan.paydayRule || 'third_last_business_day';
 
   const housingSel = document.querySelector('#housing-select');
@@ -1520,6 +1554,7 @@ elements.planForm.addEventListener('submit', async (event) => {
         vehicle: vehicleSel ? vehicleSel.value : 'transporte',
         dependents: dependentsSel ? dependentsSel.value : 'sin_cargas',
         lifestyleBudget: Number(document.querySelector('#lifestyle-budget').value) || 0,
+        healthInsuranceMonthly: Number(document.querySelector('#health-insurance-monthly').value),
         paydayRule: document.querySelector('#payday-rule').value,
       }),
     });

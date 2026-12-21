@@ -96,6 +96,8 @@ function parseSantanderStatement(lines) {
       description,
       amount,
       kind: amount < 0 ? 'refund' : 'purchase',
+      installmentNumber: installment ? Number(installment[1].split('/')[0]) : null,
+      installmentTotal: installment ? Number(installment[1].split('/')[1]) : null,
       canceled: /MONTO CANCELADO/i.test(description),
     });
   }
@@ -119,6 +121,8 @@ function parseSantanderStatement(lines) {
     last4,
     cardName,
     importedNet: transactions.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+    priorStatementPayment: priorStatementPayment
+      ? { date: priorStatementPayment.date, amount: Math.abs(priorStatementPayment.amount) } : null,
   };
 }
 

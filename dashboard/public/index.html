@@ -310,6 +310,11 @@
               <small>Lo que puedes gastar entre un sueldo y el siguiente, después de inversión, ahorro y aportes. Con 0 la tarjeta de presupuesto se oculta.</small>
             </label>
             <label>
+              Isapre adicional mensual
+              <input id="health-insurance-monthly" type="number" min="0" max="100000000" step="1000" value="0">
+              <small>Se suma al gasto fijo estimado. Ingresa solo lo que no esté ya descontado del sueldo líquido, para no contarlo dos veces.</small>
+            </label>
+            <label>
               Inicio del mes financiero
               <select id="payday-rule" class="select-input">
                 <option value="third_last_business_day" selected>Antepenúltimo día hábil</option>
@@ -465,6 +470,18 @@
         <section class="panel cards-panel">
           <div class="panel-heading"><div><p class="eyebrow">CUPO Y VENCIMIENTO</p><h3>Tus tarjetas</h3></div><span class="muted">Compras, próximo pago y cupo estimado</span></div>
           <div id="cards-list" class="cards-list empty-state">Agrega tu primera tarjeta.</div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-heading"><div><p class="eyebrow">CARTOLAS ANTERIORES</p><h3>Historial por cierre</h3></div>
+            <label>Período <select id="statement-history-period" aria-label="Cartola histórica"></select></label>
+          </div>
+          <p id="statement-history-summary">Cargando cartolas guardadas…</p>
+          <p class="muted">Estos son montos facturados históricos, no deuda pendiente. Las cuotas indican lo que figura en cada cartola, sin inventar vencimientos futuros. Los períodos no cargados no se consideran meses sin gasto.</p>
+          <div class="table-scroll"><table>
+            <thead><tr><th>Fecha de compra</th><th>Detalle</th><th>Cuota</th><th class="amount-column">Cargo / abono</th></tr></thead>
+            <tbody id="statement-history-transactions"></tbody>
+          </table></div>
         </section>
 
         <section class="panel card-transactions-panel">

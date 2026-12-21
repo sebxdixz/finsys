@@ -345,9 +345,9 @@ async function getFintocConnections() {
 }
 
 async function setFinancialPlan(expectedSalary, targetPercent, housing = 'padres', vehicle = 'transporte',
-  dependents = 'sin_cargas', lifestyleBudget = 0, paydayRule = 'third_last_business_day') {
+  dependents = 'sin_cargas', lifestyleBudget = 0, paydayRule = 'third_last_business_day', healthInsuranceMonthly = 0) {
   const encrypted = encrypt(JSON.stringify({
-    expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget, paydayRule,
+    expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget, paydayRule, healthInsuranceMonthly,
   }));
   await pool.query(
     `INSERT INTO app_settings (key, encrypted_value, updated_at)
@@ -365,6 +365,7 @@ async function getFinancialPlan() {
     vehicle: 'transporte',
     dependents: 'sin_cargas',
     lifestyleBudget: 0,
+    healthInsuranceMonthly: 0,
     paydayRule: 'third_last_business_day',
   };
   const result = await pool.query(`SELECT encrypted_value FROM app_settings WHERE key='financial_plan'`);
@@ -378,6 +379,7 @@ async function getFinancialPlan() {
       vehicle: data.vehicle || 'transporte',
       dependents: data.dependents || 'sin_cargas',
       lifestyleBudget: Math.max(Number(data.lifestyleBudget) || 0, 0),
+      healthInsuranceMonthly: Math.max(Number(data.healthInsuranceMonthly) || 0, 0),
       paydayRule: data.paydayRule === 'calendar_month' ? 'calendar_month' : 'third_last_business_day',
     };
   } catch {
@@ -1724,7 +1726,8 @@ async function planData() {
   let baseDependents = dependents === 'mascotas' ? 50000 : dependents === 'familia' ? 250000 : 0;
   let baseFoodAndLiving = housing === 'padres' ? 120000 : 250000;
 
-  const estimatedFixedExpenses = baseHousing + baseVehicle + baseDependents + baseFoodAndLiving;
+  const estimatedFixedExpenses = baseHousing + baseVehicle + baseDependents + baseFoodAndLiving
+    + plan.healthInsuranceMonthly;
   const averageExpenses = Math.max(Number(history.rows[0].average_expenses) || 0, 0);
   const availableAfterExpenses = Math.max(expectedSalary - averageExpenses, 0);
   const targetAmount = expectedSalary * (targetPercent / 100);
@@ -1751,6 +1754,7 @@ async function planData() {
     paydayRule: plan.paydayRule,
     lifestyleBudget: plan.lifestyleBudget || 0,
     estimatedFixedExpenses,
+    healthInsuranceMonthly: plan.healthInsuranceMonthly,
     averageExpenses,
     availableAfterExpenses,
     recommendedSavings,
@@ -1785,13 +1789,20 @@ async function savePlanApi(req, res) {
     throw error;
   }
   const lifestyleBudget = Number(body.lifestyleBudget) || 0;
+  const healthInsuranceMonthly = body.healthInsuranceMonthly == null
+    ? (await getFinancialPlan()).healthInsuranceMonthly : Number(body.healthInsuranceMonthly);
+  if (!Number.isSafeInteger(healthInsuranceMonthly) || healthInsuranceMonthly < 0 || healthInsuranceMonthly > 100_000_000) {
+    const error = new Error('El costo adicional mensual de Isapre no es válido.');
+    error.statusCode = 400;
+    throw error;
+  }
   if (lifestyleBudget < 0 || lifestyleBudget > 1_000_000_000) {
     const error = new Error('El presupuesto de estilo de vida no es válido.');
     error.statusCode = 400;
     throw error;
   }
   await setFinancialPlan(
-    expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget, paydayRule,
+    expectedSalary, targetPercent, housing, vehicle, dependents, lifestyleBudget, paydayRule, healthInsuranceMonthly,
   );
   sendJson(res, 200, await planData());
 }
@@ -2148,6 +2159,41 @@ async function createCardApi(req, res) {
   }
 }
 
+async function cardStatementHistoryApi(res) {
+  const result = await pool.query(`SELECT s.card_id, c.name AS card_name, c.last4,
+    to_char(s.statement_date,'YYYY-MM-DD') AS statement_date,
+    to_char(s.due_date,'YYYY-MM-DD') AS due_date, s.currency,
+    s.statement_total::float8, s.imported_net::float8, s.transactions
+    FROM credit_card_statements s JOIN credit_cards c ON c.id=s.card_id
+    WHERE c.active=TRUE ORDER BY s.statement_date DESC, c.name, s.currency`);
+  sendJson(res, 200, { statements: result.rows });
+}
+
+async function archiveCardStatement(client, cardId, statementDate, dueDate, total, transactions) {
+  if (!statementDate) return;
+  const rows = transactions.map((item) => {
+    const description = String(item.description || '').trim().slice(0, 300);
+    const amount = Math.round(Number(item.amount));
+    const date = paymentDate(item.date);
+    if (!description || !Number.isSafeInteger(amount) || !amount || Math.abs(amount) > 100_000_000) {
+      const error = new Error('La cartola contiene un movimiento inválido.');
+      error.statusCode = 400;
+      throw error;
+    }
+    return { date, description, amount: item.kind === 'refund' ? -Math.abs(amount) : amount,
+      installmentNumber: Number.isInteger(item.installmentNumber) ? item.installmentNumber : null,
+      installmentTotal: Number.isInteger(item.installmentTotal) ? item.installmentTotal : null };
+  });
+  await client.query(`INSERT INTO credit_card_statements
+    (card_id,statement_date,due_date,statement_total,imported_net,transactions)
+    VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+    ON CONFLICT (card_id,statement_date,currency) DO UPDATE SET
+      due_date=COALESCE(EXCLUDED.due_date,credit_card_statements.due_date),
+      statement_total=COALESCE(EXCLUDED.statement_total,credit_card_statements.statement_total),
+      imported_net=EXCLUDED.imported_net,transactions=EXCLUDED.transactions,updated_at=NOW()`,
+  [cardId, statementDate, dueDate, total, rows.reduce((sum, item) => sum + item.amount, 0), JSON.stringify(rows)]);
+}
+
 async function importCardTransactionsApi(req, res) {
   const body = await readJson(req);
   const cardId = String(body.cardId || '');
@@ -2158,6 +2204,11 @@ async function importCardTransactionsApi(req, res) {
     ? null : Math.round(Number(body.statementBalance));
   const statementDueDate = body.statementDueDate ? paymentDate(body.statementDueDate) : null;
   const statementDate = body.statementDate ? paymentDate(body.statementDate) : null;
+  if (body.archiveOnly && (!statementDate || billingStatus !== 'billed')) {
+    const error = new Error('Archivar requiere la fecha de cierre de una cartola facturada.');
+    error.statusCode = 400;
+    throw error;
+  }
   const card = await pool.query(`SELECT * FROM credit_cards WHERE id=$1 AND active=TRUE`, [cardId]);
   if (!card.rowCount || !transactions.length) {
     const error = new Error('Selecciona una tarjeta y agrega al menos una compra.');
@@ -2166,10 +2217,15 @@ async function importCardTransactionsApi(req, res) {
   }
   if (suppliedStatementBalance !== null
       && (!Number.isSafeInteger(suppliedStatementBalance)
-        || suppliedStatementBalance <= 0 || suppliedStatementBalance > 100_000_000)) {
+        || suppliedStatementBalance < 0 || suppliedStatementBalance > 100_000_000)) {
     const error = new Error('El total facturado de la tarjeta no es válido.');
     error.statusCode = 400;
     throw error;
+  }
+  if (body.archiveOnly === true) {
+    await archiveCardStatement(pool, cardId, statementDate, statementDueDate, suppliedStatementBalance, transactions);
+    sendJson(res, 200, { ok: true, archived: true, inserted: 0, updated: 0 });
+    return;
   }
   const rulesResult = await pool.query(`SELECT description_key, category FROM category_rules`);
   const categoryRules = new Map(rulesResult.rows.map((row) => [row.description_key, row.category]));
@@ -2218,10 +2274,12 @@ async function importCardTransactionsApi(req, res) {
     }
     const statementBalance = suppliedStatementBalance ?? Math.max(importedNet, 0);
     if (billingStatus === 'billed') {
+      await archiveCardStatement(client, cardId, statementDate, statementDueDate, suppliedStatementBalance, transactions);
       await client.query(
         `UPDATE credit_cards SET last_imported_at=NOW(), statement_balance=$2,
          statement_due_date=COALESCE($3,statement_due_date),
-         statement_date=COALESCE($4,statement_date), updated_at=NOW() WHERE id=$1`,
+         statement_date=COALESCE($4,statement_date), updated_at=NOW() WHERE id=$1
+         AND ($4::date IS NULL OR statement_date IS NULL OR statement_date <= $4::date)`,
         [cardId, statementBalance, statementDueDate, statementDate],
       );
     }
@@ -3737,6 +3795,8 @@ const server = http.createServer(async (req, res) => {
       await reprocessAgentApi(res);
     } else if (req.method === 'GET' && url.pathname === '/api/cards') {
       await cardsDashboardApi(res);
+    } else if (req.method === 'GET' && url.pathname === '/api/cards/statements') {
+      await cardStatementHistoryApi(res);
     } else if (req.method === 'GET' && url.pathname === '/api/bank-sync/santander/status') {
       await localBankStatusApi(res);
     } else if (req.method === 'POST' && url.pathname === '/api/bank-sync/santander/request') {

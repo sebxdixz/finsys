@@ -46,4 +46,7 @@ test('interpreta el formato tabular de Santander y excluye el pago anterior', ()
   assert.equal(parsed.dueDate, '2026-08-10');
   assert.deepEqual(parsed.transactions.map((item) => item.amount), [62_495, 2_700, 10_000]);
   assert.equal(parsed.transactions.some((item) => /MONTO CANCELADO/.test(item.description)), false);
+  assert.equal(parsed.transactions[0].installmentNumber, 2);
+  assert.equal(parsed.transactions[0].installmentTotal, 2);
+  assert.deepEqual(parsed.priorStatementPayment, {date: '2026-06-25', amount: 452527});
 });

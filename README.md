@@ -145,6 +145,21 @@ del banco, FinSys reconoce los mismos movimientos, los mueve a facturados y evit
 duplicarlos. Así, una compra grande afecta el presupuesto desde el día en que se
 realiza, aunque todavía no aparezca en el estado de cuenta cerrado.
 
+En **Tarjetas → Historial por cierre** se conserva cada cartola PDF con su
+fecha de cierre, vencimiento, total, detalle neto y número de cuota cuando el
+documento lo indica. La clave tarjeta/cierre/moneda evita duplicar el archivo;
+una cartola antigua no reemplaza el último cierre conocido. Los períodos no
+cargados son información faltante, no meses con gasto cero. Un total histórico
+no prueba deuda pendiente ni acredita que ya esté pagado.
+
+Para recuperar documentación de compras que ya están registradas sin tocar sus
+montos o clasificaciones, `POST /api/cards/import` admite `archiveOnly: true`,
+`cardId`, `statementDate`, `statementDueDate`, `statementBalance` y `transactions`
+(la salida de `/api/cards/parse-statement`). Este modo solo archiva; no crea gastos,
+no altera la última cartola de la tarjeta y no accede al banco. El historial se
+consulta en `GET /api/cards/statements`. Los archivos quedan en PostgreSQL y se
+incluyen en sus respaldos; no se guardan los PDF originales.
+
 También está disponible la [lectura local de Santander](bank-sync/README.md):
 consulta facturados, por facturar y movimientos bancarios desde un navegador
 local y conserva evidencia de pagos. Las claves se configuran en el archivo
