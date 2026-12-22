@@ -268,6 +268,20 @@ function renderMonthly(rows) {
   }).join('');
 }
 
+function formatMonthShort(month) {
+  if (!month || typeof month !== 'string') return '—';
+  const d = new Date(`${month.slice(0, 7)}-01T12:00:00`);
+  if (Number.isNaN(d.getTime())) return month;
+  return new Intl.DateTimeFormat('es-CL', { month: 'short', year: '2-digit' }).format(d);
+}
+
+function formatMonthLong(month) {
+  if (!month || typeof month !== 'string') return '—';
+  const d = new Date(`${month.slice(0, 7)}-01T12:00:00`);
+  if (Number.isNaN(d.getTime())) return month;
+  return new Intl.DateTimeFormat('es-CL', { month: 'long', year: 'numeric' }).format(d);
+}
+
 function renderNightlife(data) {
   const panel = document.querySelector('#nightlife-panel');
   if (!panel || !data) return;
@@ -288,7 +302,7 @@ function renderNightlife(data) {
     `${data.fiestaCount || 0} compra(s)${total > 0 ? ` · ${Math.round((fiesta / total) * 100)}% del daño` : ''}`;
   document.querySelector('#nightlife-alltime').textContent = currency.format(allTime.total || 0);
   document.querySelector('#nightlife-worst').textContent = data.worstMonth && data.worstMonth.total > 0
-    ? `Peor mes: ${monthLabel(data.worstMonth.month)} (${currency.format(data.worstMonth.total)})`
+    ? `Peor mes: ${formatMonthLong(data.worstMonth.month)} (${currency.format(data.worstMonth.total)})`
     : 'Peor mes: sin registros aún';
 
   const splitWrap = document.querySelector('#nightlife-split-wrap');
@@ -321,7 +335,7 @@ function renderNightlife(data) {
       const alcH = alcVal > 0 ? Math.max((alcVal / max) * 100, 3) : 0;
       const fieH = fieVal > 0 ? Math.max((fieVal / max) * 100, 3) : 0;
       const isWorst = totVal > 0 && row.month === worstMonth;
-      const tip = `${monthLabel(row.month)}: Total ${currency.format(totVal)} · Alcohol ${currency.format(alcVal)} · Fiesta ${currency.format(fieVal)}`;
+      const tip = `${formatMonthLong(row.month)}: Total ${currency.format(totVal)} · Alcohol ${currency.format(alcVal)} · Fiesta ${currency.format(fieVal)}`;
       return `
         <div class="nightlife-col${isWorst ? ' nightlife-col-worst' : ''}" title="${escapeHtml(tip)}">
           <span class="nightlife-col-val">${totVal > 0 ? compactCurrency.format(totVal) : '—'}</span>
@@ -329,7 +343,7 @@ function renderNightlife(data) {
             ${fieH > 0 ? `<div class="nightlife-bar nightlife-bar-fiesta" style="height:${fieH}%"></div>` : ''}
             ${alcH > 0 ? `<div class="nightlife-bar nightlife-bar-alcohol" style="height:${alcH}%"></div>` : ''}
           </div>
-          <span class="month-label">${escapeHtml(monthLabel(row.month))}</span>
+          <span class="month-label">${escapeHtml(formatMonthShort(row.month))}</span>
         </div>`;
     }).join('');
   }
