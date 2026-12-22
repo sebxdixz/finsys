@@ -136,6 +136,17 @@
       </section>        </article>
       </section>
 
+      <section class="panel goals-panel" id="goals-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">METAS DE AHORRO · 2 FONDOS</p>
+            <h3>Camino a deuda $0, colchón y vivienda</h3>
+          </div>
+          <span id="goals-summary-copy" class="muted">Fondo corto plazo primero; luego 100% al pie de vivienda o terreno</span>
+        </div>
+        <div id="goals-grid" class="goals-grid"></div>
+      </section>
+
       <section class="dashboard-grid">
         <article class="panel monthly-panel">
           <div class="panel-heading">
@@ -166,6 +177,7 @@
             <h3>Lo que realmente se fue en alcohol y fiesta</h3>
           </div>
           <div class="nightlife-header-right">
+            <span id="nightlife-streak" class="nightlife-streak" hidden>0 días limpio</span>
             <span id="nightlife-badge" class="nightlife-badge">0% de tus gastos</span>
             <div class="legend">
               <span><i class="alcohol-dot"></i> Alcohol</span>
@@ -862,6 +874,35 @@
           <button class="button button-primary button-full" type="submit">Guardar cambios</button>
         </form>
       </div>
+    </dialog>
+
+    <dialog id="goal-dialog" class="credential-dialog">
+      <form id="goal-form" method="dialog">
+        <button class="dialog-close" type="button" data-close-dialog="goal-dialog" aria-label="Cerrar">×</button>
+        <p class="eyebrow">META DE AHORRO</p>
+        <h2 id="goal-dialog-title">Actualizar meta</h2>
+        <input id="goal-id" type="hidden">
+        <input id="goal-horizon" type="hidden">
+        <label class="field-label">Nombre del fondo
+          <input id="goal-name" maxlength="120" required>
+        </label>
+        <div class="form-grid">
+          <label class="field-label">Acumulado hoy (CLP)
+            <input id="goal-current" type="number" min="0" step="1" required>
+          </label>
+          <label class="field-label">Objetivo total (CLP)
+            <input id="goal-target" type="number" min="1" step="1" required>
+          </label>
+          <label class="field-label full-field">Aporte mensual proyectado (CLP)
+            <input id="goal-monthly" type="number" min="0" step="1" required>
+          </label>
+          <label class="field-label full-field">Estrategia / notas
+            <input id="goal-notes" maxlength="400" placeholder="Ej: Incluye bonos semestrales y excedentes…">
+          </label>
+        </div>
+        <div id="goal-error" class="form-error" hidden></div>
+        <button class="button button-primary button-full" type="submit">Guardar meta</button>
+      </form>
     </dialog>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

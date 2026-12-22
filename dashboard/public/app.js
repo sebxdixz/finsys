@@ -8,6 +8,7 @@ const state = {
   selectedCategory: '',
   selectedSubcategory: '',
   expandedCategories: {},
+  goals: [],
   reviewPromptShown: false,
   historyInitialized: false,
   payments: null,
@@ -268,6 +269,75 @@ function renderMonthly(rows) {
   }).join('');
 }
 
+function renderGoals(goals) {
+  const panel = document.querySelector('#goals-panel');
+  const grid = document.querySelector('#goals-grid');
+  if (!panel || !grid) return;
+  state.goals = Array.isArray(goals) ? goals : [];
+  if (!state.goals.length) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const totalSaved = state.goals.reduce((s, g) => s + Number(g.currentAmount || 0), 0);
+  const totalTarget = state.goals.reduce((s, g) => s + Number(g.targetAmount || 0), 0);
+  const summaryEl = document.querySelector('#goals-summary-copy');
+  if (summaryEl) {
+    summaryEl.textContent = `Acumulado total en metas: ${currency.format(totalSaved)} de ${currency.format(totalTarget)}`;
+  }
+  const UF_REF = 41500;
+  grid.innerHTML = state.goals.map((goal) => {
+    const isLong = goal.horizon === 'long';
+    const pct = Math.min(Math.max(Number(goal.progressPct || 0), 0), 100);
+    const ufLabel = isLong ? ` · ~${Math.round(goal.targetAmount / UF_REF).toLocaleString('es-CL')} UF` : '';
+    const eta = goal.remaining <= 0
+      ? 'Meta cumplida ✓'
+      : goal.monthsLeft != null
+        ? `~${goal.monthsLeft} mes${goal.monthsLeft === 1 ? '' : 'es'} a ${compactCurrency.format(goal.monthlyContribution)}/mes`
+        : 'Define aporte mensual';
+    return `
+      <article class="goal-card ${isLong ? 'goal-card-long' : 'goal-card-short'}">
+        <div class="goal-card-head">
+          <div>
+            <span class="goal-horizon-tag">${isLong ? 'LARGO PLAZO' : 'CORTO PLAZO'}</span>
+            <h4>${escapeHtml(goal.name)}</h4>
+          </div>
+          <button class="button button-secondary goal-edit-btn" type="button" data-edit-goal="${escapeHtml(goal.id)}">Actualizar</button>
+        </div>
+        <div class="goal-amounts">
+          <strong>${currency.format(goal.currentAmount)}</strong>
+          <span>de ${currency.format(goal.targetAmount)}${ufLabel}</span>
+        </div>
+        <div class="goal-progress-wrap">
+          <div class="goal-progress-fill" style="width:${pct}%"></div>
+        </div>
+        <div class="goal-meta">
+          <span><b>${pct}%</b> completado · faltan ${currency.format(goal.remaining)}</span>
+          <span>${escapeHtml(eta)}</span>
+        </div>
+        ${goal.notes ? `<p class="goal-notes">${escapeHtml(goal.notes)}</p>` : ''}
+      </article>`;
+  }).join('');
+  grid.querySelectorAll('[data-edit-goal]').forEach((btn) => {
+    btn.addEventListener('click', () => openGoalDialog(btn.dataset.editGoal));
+  });
+}
+
+function openGoalDialog(goalId) {
+  const goal = state.goals.find((g) => g.id === goalId);
+  if (!goal) return;
+  document.querySelector('#goal-dialog-title').textContent = goal.name;
+  document.querySelector('#goal-id').value = goal.id;
+  document.querySelector('#goal-horizon').value = goal.horizon;
+  document.querySelector('#goal-name').value = goal.name;
+  document.querySelector('#goal-current').value = Math.round(goal.currentAmount || 0);
+  document.querySelector('#goal-target').value = Math.round(goal.targetAmount || 0);
+  document.querySelector('#goal-monthly').value = Math.round(goal.monthlyContribution || 0);
+  document.querySelector('#goal-notes').value = goal.notes || '';
+  document.querySelector('#goal-error').hidden = true;
+  document.querySelector('#goal-dialog').showModal();
+}
+
 function formatMonthShort(month) {
   if (!month || typeof month !== 'string') return '—';
   const d = new Date(`${month.slice(0, 7)}-01T12:00:00`);
@@ -294,6 +364,19 @@ function renderNightlife(data) {
   document.querySelector('#nightlife-share').textContent =
     `${data.combinedCount || 0} compra(s) · ${data.pctOfIncome || 0}% de tus ingresos`;
   document.querySelector('#nightlife-badge').textContent = `${data.pctOfExpenses || 0}% de tus gastos`;
+  const streakEl = document.querySelector('#nightlife-streak');
+  if (streakEl) {
+    if (data.daysSinceLast == null) {
+      streakEl.hidden = true;
+    } else {
+      const days = Number(data.daysSinceLast);
+      streakEl.hidden = false;
+      streakEl.textContent = days === 0
+        ? '0 días limpio (gasto hoy)'
+        : `${days} día${days === 1 ? '' : 's'} sin Alcohol ni Fiesta`;
+      streakEl.classList.toggle('is-clean', days >= 1);
+    }
+  }
   document.querySelector('#nightlife-alcohol').textContent = currency.format(alcohol);
   document.querySelector('#nightlife-alcohol-detail').textContent =
     `${data.alcoholCount || 0} compra(s)${total > 0 ? ` · ${Math.round((alcohol / total) * 100)}% del daño` : ''}`;
@@ -908,6 +991,7 @@ async function loadSummary() {
     }
   }
 
+  renderGoals(summary.goals);
   renderMonthly(summary.monthly);
   renderCategories(summary.categories, summary.subcategories);
   renderNightlife(summary.nightlife);
@@ -2117,6 +2201,36 @@ document.querySelector('#detail-categorize-form').addEventListener('submit', asy
     await refreshDashboard();
   } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
   finally { button.disabled = false; }
+});
+
+document.querySelector('#goal-form')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const errorBox = document.querySelector('#goal-error');
+  const button = event.currentTarget.querySelector('button[type="submit"]');
+  errorBox.hidden = true;
+  button.disabled = true;
+  try {
+    const id = document.querySelector('#goal-id').value;
+    await api(`/api/goals/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: document.querySelector('#goal-name').value.trim(),
+        horizon: document.querySelector('#goal-horizon').value,
+        currentAmount: Number(document.querySelector('#goal-current').value),
+        targetAmount: Number(document.querySelector('#goal-target').value),
+        monthlyContribution: Number(document.querySelector('#goal-monthly').value),
+        notes: document.querySelector('#goal-notes').value.trim(),
+      }),
+    });
+    document.querySelector('#goal-dialog').close();
+    showToast('Meta de ahorro actualizada.');
+    await refreshDashboard();
+  } catch (error) {
+    errorBox.textContent = error.message;
+    errorBox.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
 });
 
 document.querySelector('#new-card-button').addEventListener('click', () => {

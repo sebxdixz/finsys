@@ -1226,7 +1226,8 @@ async function summaryApi(url, res) {
   const nlStartParam = nightlifeCycleCte.values.length + 4;
   const nlToParam = nightlifeCycleCte.values.length + 5;
   const [totals, categories, subcategories, monthly, allTimeTotals, coverage, topLeakMerchants, savingsFlow,
-    primaryBalance, nightlifePeriod, nightlifeAllTime, nightlifeMonthly, nightlifeMerchants] = await Promise.all([
+    primaryBalance, nightlifePeriod, nightlifeAllTime, nightlifeMonthly, nightlifeMerchants,
+    nightlifeLast, goalsRows] = await Promise.all([
     pool.query(
       `WITH card_start AS (
          SELECT MIN(m2.post_date) AS started_at FROM movements m2
@@ -1409,6 +1410,19 @@ async function summaryApi(url, res) {
        LIMIT 6`,
       [from, to, ALCOHOL_CATEGORIES, NIGHTLIFE_CATEGORIES],
     ),
+    pool.query(
+      `SELECT TO_CHAR(MAX(m.post_date::date), 'YYYY-MM-DD') AS last_date
+       FROM movements m JOIN accounts a ON a.id=m.account_id
+       WHERE m.amount < 0 AND a.purpose<>'excluded'
+         AND m.category = ANY($1::text[])`,
+      [NIGHTLIFE_CATEGORIES],
+    ),
+    pool.query(
+      `SELECT id, name, horizon, target_amount::float8, current_amount::float8,
+         monthly_contribution::float8, notes, sort_order, updated_at
+       FROM savings_goals
+       ORDER BY sort_order ASC, id ASC`,
+    ),
   ]);
 
   const coverageData = coverage.rows[0] || {
@@ -1462,6 +1476,8 @@ async function summaryApi(url, res) {
     (best, row) => (row.total > (best?.total || 0) ? row : best),
     null,
   );
+  const nlLastDate = nightlifeLast.rows[0]?.last_date || null;
+  const nlDaysSinceLast = nlLastDate ? Math.max(daysBetween(nlLastDate, today), 0) : null;
   const nightlife = {
     alcoholTotal: nlAlcohol,
     alcoholCount: Number(nlPeriodRow.alcohol_count || 0),
@@ -1471,6 +1487,8 @@ async function summaryApi(url, res) {
     combinedCount: Number(nlPeriodRow.alcohol_count || 0) + Number(nlPeriodRow.fiesta_count || 0),
     pctOfExpenses: totalExp > 0 ? Math.round((nlCombined / totalExp) * 1000) / 10 : 0,
     pctOfIncome: totalInc > 0 ? Math.round((nlCombined / totalInc) * 1000) / 10 : 0,
+    lastDate: nlLastDate,
+    daysSinceLast: nlDaysSinceLast,
     allTime: {
       alcohol: Number(nlAllRow.alcohol_total || 0),
       fiesta: Number(nlAllRow.fiesta_total || 0),
@@ -1481,6 +1499,27 @@ async function summaryApi(url, res) {
     monthly: nlMonthlyRows,
     topMerchants: nightlifeMerchants.rows,
   };
+  const goals = goalsRows.rows.map((row) => {
+    const target = Number(row.target_amount || 0);
+    const current = Number(row.current_amount || 0);
+    const monthlyContrib = Number(row.monthly_contribution || 0);
+    const remaining = Math.max(target - current, 0);
+    const progressPct = target > 0 ? Math.min(Math.round((current / target) * 1000) / 10, 100) : 0;
+    const monthsLeft = remaining === 0 ? 0 : (monthlyContrib > 0 ? Math.ceil(remaining / monthlyContrib) : null);
+    return {
+      id: row.id,
+      name: row.name,
+      horizon: row.horizon,
+      targetAmount: target,
+      currentAmount: current,
+      monthlyContribution: monthlyContrib,
+      remaining,
+      progressPct,
+      monthsLeft,
+      notes: row.notes || '',
+      updatedAt: row.updated_at,
+    };
+  });
 
   sendJson(res, 200, {
     from,
@@ -1496,6 +1535,7 @@ async function summaryApi(url, res) {
     coverage: coverageData,
     topLeakMerchants: topLeakMerchants.rows,
     nightlife,
+    goals,
     savings: {
       deposits,
       outflows: savingsOutflows,
@@ -1897,6 +1937,62 @@ async function planData() {
     monthsAnalyzed: history.rows[0].months_analyzed,
     savingsAdvice,
   };
+}
+
+async function goalsApi(res) {
+  const result = await pool.query(
+    `SELECT id, name, horizon, target_amount::float8, current_amount::float8,
+       monthly_contribution::float8, notes, sort_order, updated_at
+     FROM savings_goals ORDER BY sort_order ASC, id ASC`,
+  );
+  sendJson(res, 200, { goals: result.rows });
+}
+
+async function saveGoalApi(req, goalId, res) {
+  const id = String(goalId || '').trim().slice(0, 60);
+  if (!/^[a-z0-9_-]+$/i.test(id)) {
+    const error = new Error('Identificador de meta inválido.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const body = await readJson(req);
+  const name = String(body.name || '').trim().slice(0, 120);
+  const horizon = body.horizon === 'long' ? 'long' : 'short';
+  const targetAmount = Math.round(Number(body.targetAmount));
+  const currentAmount = Math.round(Number(body.currentAmount || 0));
+  const monthlyContribution = Math.round(Number(body.monthlyContribution || 0));
+  const notes = String(body.notes || '').trim().slice(0, 400);
+  if (!name || !Number.isSafeInteger(targetAmount) || targetAmount <= 0 || targetAmount > 10_000_000_000) {
+    const error = new Error('Ingresa un nombre y monto objetivo válido.');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!Number.isSafeInteger(currentAmount) || currentAmount < 0 || currentAmount > 10_000_000_000) {
+    const error = new Error('El saldo acumulado de la meta no es válido.');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!Number.isSafeInteger(monthlyContribution) || monthlyContribution < 0 || monthlyContribution > 1_000_000_000) {
+    const error = new Error('El aporte mensual estimado no es válido.');
+    error.statusCode = 400;
+    throw error;
+  }
+  const sortOrder = horizon === 'short' ? 1 : 2;
+  const result = await pool.query(
+    `INSERT INTO savings_goals (id, name, horizon, target_amount, current_amount, monthly_contribution, notes, sort_order, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       name=EXCLUDED.name,
+       horizon=EXCLUDED.horizon,
+       target_amount=EXCLUDED.target_amount,
+       current_amount=EXCLUDED.current_amount,
+       monthly_contribution=EXCLUDED.monthly_contribution,
+       notes=EXCLUDED.notes,
+       updated_at=NOW()
+     RETURNING id, name, horizon, target_amount::float8, current_amount::float8, monthly_contribution::float8, notes, updated_at`,
+    [id, name, horizon, targetAmount, currentAmount, monthlyContribution, notes, sortOrder],
+  );
+  sendJson(res, 200, { ok: true, goal: result.rows[0] });
 }
 
 async function planApi(res) {
@@ -3938,6 +4034,10 @@ const server = http.createServer(async (req, res) => {
       await planApi(res);
     } else if (req.method === 'POST' && url.pathname === '/api/plan') {
       await savePlanApi(req, res);
+    } else if (req.method === 'GET' && url.pathname === '/api/goals') {
+      await goalsApi(res);
+    } else if (req.method === 'PUT' && /^\/api\/goals\/[^/]+$/.test(url.pathname)) {
+      await saveGoalApi(req, decodeURIComponent(url.pathname.split('/')[3]), res);
     } else if (req.method === 'GET' && url.pathname === '/api/agent/status') {
       await agentStatusApi(res);
     } else if (req.method === 'POST' && url.pathname === '/api/agent/reprocess') {
