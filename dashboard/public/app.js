@@ -231,53 +231,34 @@ function fullDateTimeLabel(value) {
 }
 
 const CATEGORY_COLORS = {
-  'Supermercado': '#10b981',
-  'Comida y delivery': '#f97316',
-  'Alcohol': '#e11d48',
-  'Fiesta': '#f59e0b',
-  'Transporte': '#3b82f6',
-  'Viajes': '#06b6d4',
-  'Compras y Tiendas': '#8b5cf6',
-  'Ropa': '#ec4899',
-  'Salud': '#14b8a6',
-  'Cuidado personal': '#d946ef',
-  'Suscripciones': '#6366f1',
-  'Servicios': '#64748b',
-  'Vivienda': '#0284c7',
-  'Entretención': '#a855f7',
-  'Escalada': '#84cc16',
-  'Regalos': '#f472b6',
-  'Educación': '#0ea5e9',
-  'Mascotas': '#f59e0b',
-  'Aporte familiar': '#0d9488',
-  'Inversiones': '#2563eb',
-  'Ahorro': '#059669',
-  'Sueldo': '#10b981',
-  'Reembolso': '#14b8a6',
-  'Transferencias': '#64748b',
-  'Transferencia recibida': '#10b981',
-  'Transferencia entre cuentas propias': '#94a3b8',
-  'Gasto Compartido': '#0ea5e9',
-  'Pago tarjeta de crédito': '#6366f1',
-  'Pago de deuda': '#f43f5e',
-  'Comisiones e impuestos': '#78716c',
-  'AGON · Publicidad': '#ef4444',
-  'Sin clasificar': '#94a3b8',
+  'Alcohol': '#b91c1c',
+  'Fiesta': '#b45309',
+  'AGON · Publicidad': '#b42318',
+  'Ahorro': '#087a48',
+  'Sueldo': '#087a48',
+  'Reembolso': '#087a48',
+  'Transferencia recibida': '#087a48',
+  'Inversiones': '#0f766e',
 };
 
-const FALLBACK_PALETTE = ['#3b82f6', '#8b5cf6', '#ec4899', '#10b981', '#f59e0b', '#06b6d4', '#f43f5e', '#6366f1'];
+const EDITORIAL_TONES = ['#111111', '#383836', '#5c5c58', '#7c7c77', '#9b9b95', '#b8b8b2', '#cfcfc9'];
 
-function categoryColor(name) {
+function categoryColor(name, rankIndex = null) {
   const key = String(name || '');
   if (CATEGORY_COLORS[key]) return CATEGORY_COLORS[key];
+  if (rankIndex != null) return EDITORIAL_TONES[rankIndex % EDITORIAL_TONES.length];
   let hash = 0;
   for (let i = 0; i < key.length; i += 1) hash = ((hash << 5) - hash) + key.charCodeAt(i);
-  return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length];
+  return EDITORIAL_TONES[Math.abs(hash) % 5];
 }
 
 function categoryBadgeStyle(name) {
-  const hex = categoryColor(name);
-  return `--cat-dot:${hex};--cat-bg:${hex}1a;--cat-border:${hex}3d;`;
+  const key = String(name || '');
+  if (CATEGORY_COLORS[key]) {
+    const hex = CATEGORY_COLORS[key];
+    return `--cat-dot:${hex};--cat-border:${hex};--cat-bg:${hex}12;`;
+  }
+  return `--cat-dot:var(--ink);--cat-border:var(--line);--cat-bg:var(--paper);`;
 }
 
 function getTooltipEl() {
@@ -317,7 +298,7 @@ function updateNavSlider() {
   const active = capsule?.querySelector('.nav-tab.active');
   if (!capsule || !slider || !active) return;
   slider.style.width = `${active.offsetWidth}px`;
-  slider.style.transform = `translateX(${active.offsetLeft - 5}px)`;
+  slider.style.transform = `translateX(${active.offsetLeft}px)`;
 }
 
 function renderMonthly(rows) {
@@ -367,8 +348,8 @@ function renderMonthly(rows) {
     const savePct = income > 0 ? Math.round((net / income) * 100) : 0;
     const tipHtml = `
       <div class="chart-tooltip-title">${escapeHtml(formatMonthLong(row.month))}</div>
-      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#10b981"></i>Ingresos</span><b>${currency.format(income)}</b></div>
-      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#818cf8"></i>Gastos</span><b>${currency.format(expenses)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:var(--ink)"></i>Ingresos</span><b>${currency.format(income)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:var(--bar-secondary)"></i>Gastos</span><b>${currency.format(expenses)}</b></div>
       <div class="chart-tooltip-row"><span>Resultado</span><b style="color:${net >= 0 ? 'var(--positive)' : 'var(--negative)'}">${net >= 0 ? '+' : '−'}${currency.format(Math.abs(net))} (${savePct}%)</b></div>`;
     group.addEventListener('mouseenter', (e) => showChartTooltip(e, tipHtml));
     group.addEventListener('mousemove', positionChartTooltip);
@@ -618,15 +599,15 @@ function renderCategories(rows, subRows = []) {
   const grandTotal = rows.reduce((sum, r) => sum + Number(r.total || 0), 0) || 1;
   const max = Math.max(...rows.map((row) => Number(row.total)), 1);
 
-  // Interactive SVG Donut (Top 6 + Otros)
-  const topSix = rows.slice(0, 6).map((r) => ({
+  // Interactive SVG Donut (Top 6 + Otros) — Editorial Monochrome + Semantic Warning Palette
+  const topSix = rows.slice(0, 6).map((r, i) => ({
     label: r.category,
     total: Number(r.total || 0),
-    color: categoryColor(r.category),
+    color: categoryColor(r.category, i),
   }));
   const restTotal = rows.slice(6).reduce((s, r) => s + Number(r.total || 0), 0);
   const slices = restTotal > 0
-    ? [...topSix, { label: 'Otras', total: restTotal, color: '#94a3b8' }]
+    ? [...topSix, { label: 'Otras', total: restTotal, color: '#d0d0cb' }]
     : topSix;
   const r = 56;
   const circ = 2 * Math.PI * r;
@@ -648,8 +629,8 @@ function renderCategories(rows, subRows = []) {
       </div>`;
   }).join('');
 
-  const barsHtml = rows.slice(0, 10).map((row) => {
-    const color = categoryColor(row.category);
+  const barsHtml = rows.slice(0, 10).map((row, idx) => {
+    const color = categoryColor(row.category, idx);
     const subs = subsByCat.get(row.category) || [];
     const hasSubs = subs.length > 0;
     const expanded = hasSubs && Boolean(state.expandedCategories[row.category]);
@@ -1346,10 +1327,10 @@ function renderCashflow(data) {
     const m = chartMonths[Number(col.dataset.cfIdx)];
     const tipHtml = `
       <div class="chart-tooltip-title">${escapeHtml(cashflowMonthLabel(m.month, false))} (${escapeHtml(dateOnlyLabel(m.cycleStart))}–${escapeHtml(dateOnlyLabel(m.cycleEnd))})</div>
-      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#10b981"></i>Ingresos</span><b>${currency.format(m.income || 0)}</b></div>
-      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#6366f1"></i>Fijos</span><b>${currency.format(m.fixed.total || 0)}</b></div>
-      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#f43f5e"></i>Variables</span><b>${currency.format(m.variable.total || 0)}</b></div>
-      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#0ea5e9"></i>Ahorro</span><b>${currency.format(m.savings.total || 0)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:var(--ink)"></i>Ingresos</span><b>${currency.format(m.income || 0)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#555"></i>Fijos</span><b>${currency.format(m.fixed.total || 0)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#969691"></i>Variables</span><b>${currency.format(m.variable.total || 0)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#d4d4cf"></i>Ahorro</span><b>${currency.format(m.savings.total || 0)}</b></div>
       <div class="chart-tooltip-row"><span>Resultado real</span><b style="color:${m.result >= 0 ? 'var(--positive)' : 'var(--negative)'}">${currency.format(m.result || 0)}</b></div>`;
     col.addEventListener('mouseenter', (e) => showChartTooltip(e, tipHtml));
     col.addEventListener('mousemove', positionChartTooltip);
