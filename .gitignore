@@ -1,8 +1,10 @@
-# Secretos locales
+# Secretos y contexto personal local (repo público: nunca subir)
 .env
 .env.*
 !.env.dashboard.example
 !.env.santander.example
+AGENTS.md
+AGENTS.local.md
 bank-sync/.venv/
 bank-sync/private/
 debug_output/
