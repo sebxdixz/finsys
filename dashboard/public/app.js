@@ -73,6 +73,7 @@ const subcategoriesByCategory = {
   'Regalos': ['Cumpleaños', 'Pareja', 'Familia', 'Amigos'],
   'Educación': ['Cursos', 'Libros', 'Universidad'],
   'Mascotas': ['Comida', 'Veterinario', 'Accesorios'],
+  'Inversiones': ['Emprendimiento', 'Publicidad', 'Fondos / acciones', 'Cripto'],
 };
 
 const elements = {

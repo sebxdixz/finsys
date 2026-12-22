@@ -739,6 +739,24 @@ async function upsertAccount(client, account, connection = null) {
   return result.rows[0];
 }
 
+function compactRuleKey(key) {
+  return String(key || '').replace(/\s*\*\s*/g, '*').replace(/\s+/g, ' ').trim();
+}
+
+async function loadCategoryRules(dbClient = pool) {
+  const result = await dbClient.query(
+    `SELECT description_key, category, subcategory FROM category_rules`,
+  );
+  const map = new Map();
+  for (const row of result.rows) {
+    const entry = { category: row.category, subcategory: row.subcategory || null };
+    map.set(row.description_key, entry);
+    const compact = compactRuleKey(row.description_key);
+    if (compact && !map.has(compact)) map.set(compact, entry);
+  }
+  return map;
+}
+
 async function upsertMovement(client, accountId, movement, categoryRules, purpose = 'general', institutionId = null,
   accountType = null, classificationContext = {}) {
   const sourceAmount = Number(movement.amount || 0);
@@ -755,15 +773,22 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
     ? movement.balance?.current ?? movement.balance?.available
     : movement.balance;
   const descriptionKey = normalizeText(description).replace(/\s+/g, ' ').trim();
-  const learnedCategory = categoryRules.get(descriptionKey) || null;
+  const rawLearned = categoryRules.get(descriptionKey)
+    || categoryRules.get(compactRuleKey(descriptionKey)) || null;
+  const learnedRule = typeof rawLearned === 'string'
+    ? { category: rawLearned, subcategory: null }
+    : rawLearned;
+  const learnedCategory = learnedRule?.category || null;
+  const learnedSubcategory = learnedRule?.subcategory || null;
   const classification = inactive
     ? { flowType: 'Ajuste', category: 'Movimiento anulado', needsReview: false,
-      confidence: 1, reason: `Fintoc informó el estado ${status}`, suggestedCategory: null }
+      confidence: 1, reason: `Fintoc informó el estado ${status}`, suggestedCategory: null, subcategory: null }
     : accountType === 'credit_card' && amount > 0
       ? { flowType: 'Ajuste', category: 'Reembolso', needsReview: false,
-        confidence: 1, reason: 'Abono o devolución en tarjeta de crédito', suggestedCategory: null }
+        confidence: 1, reason: 'Abono o devolución en tarjeta de crédito', suggestedCategory: null, subcategory: null }
     : learnedCategory
     ? { flowType: amount > 0 ? 'Ingreso' : 'Gasto', category: learnedCategory,
+      subcategory: learnedSubcategory,
       needsReview: false, confidence: 1, reason: 'Regla exacta aprendida de tu clasificación', suggestedCategory: null }
     : classify(amount, description, merchant.key, purpose, institutionId, classificationContext);
   const categorySource = learnedCategory ? 'rule' : (classification.needsReview ? 'pending' : 'agent');
@@ -771,13 +796,13 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
     `INSERT INTO movements (
        id, account_id, amount, source_amount, status, remote_updated_at, removed_at,
        last_seen_at, currency, description, post_date, transaction_date,
-       pending, source_type, flow_type, category, category_source, needs_review,
+       pending, source_type, flow_type, category, subcategory, category_source, needs_review,
        description_key, reference_id, bank_comment, sender_name, sender_institution,
        sender_account_last4, recipient_name, recipient_institution,
        recipient_account_last4, balance_after, raw_encrypted, merchant_key,
        merchant_name, classification_confidence, classification_reason,
        suggested_category, billing_status, updated_at, synced_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,NOW(),NOW())
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,NOW(),NOW())
      ON CONFLICT (id) DO UPDATE SET
        account_id = EXCLUDED.account_id,
        amount = CASE
@@ -794,6 +819,9 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
        pending = EXCLUDED.pending, source_type = EXCLUDED.source_type,
        flow_type = EXCLUDED.flow_type,
        category = CASE WHEN movements.category_source IN ('manual','split') THEN movements.category ELSE EXCLUDED.category END,
+       subcategory = CASE
+         WHEN movements.category_source IN ('manual','split') THEN movements.subcategory
+         ELSE COALESCE(EXCLUDED.subcategory, movements.subcategory) END,
        category_source = CASE WHEN movements.category_source IN ('manual','split') THEN movements.category_source ELSE EXCLUDED.category_source END,
        needs_review = CASE WHEN movements.category_source IN ('manual','split')
          THEN movements.category='Sin clasificar' ELSE EXCLUDED.needs_review END,
@@ -827,6 +855,7 @@ async function upsertMovement(client, accountId, movement, categoryRules, purpos
       movement.type || null,
       classification.flowType,
       classification.category,
+      classification.subcategory || null,
       categorySource,
       classification.needsReview,
       descriptionKey,
@@ -1065,8 +1094,7 @@ async function performSync(sendDigest = false) {
       const connections = await getFintocConnections();
       const financialPlan = await getFinancialPlan();
       const classificationContext = { expectedSalary: Number(financialPlan.expectedSalary) || 0 };
-      const rulesResult = await pool.query(`SELECT description_key, category FROM category_rules`);
-      const categoryRules = new Map(rulesResult.rows.map((row) => [row.description_key, row.category]));
+      const categoryRules = await loadCategoryRules(pool);
       for (const connection of connections) {
        try {
         const connectionCredentials = { secretKey: credentials.secretKey, linkToken: connection.linkToken };
@@ -2252,8 +2280,7 @@ async function localBankWorkerApi(req, res, job = false) {
     const cards = await client.query(
       `SELECT * FROM credit_cards WHERE active=TRUE AND LOWER(institution_name) LIKE '%santander%'`,
     );
-    const rules = await client.query(`SELECT description_key, category FROM category_rules`);
-    const categoryRules = new Map(rules.rows.map((r) => [r.description_key, r.category]));
+    const categoryRules = await loadCategoryRules(client);
     const occurrences = new Map();
     const matched = new Set();
     // Billed takes precedence if a bank includes the same charge in both views during a close.
@@ -2458,8 +2485,7 @@ async function importCardTransactionsApi(req, res) {
     sendJson(res, 200, { ok: true, archived: true, inserted: 0, updated: 0 });
     return;
   }
-  const rulesResult = await pool.query(`SELECT description_key, category FROM category_rules`);
-  const categoryRules = new Map(rulesResult.rows.map((row) => [row.description_key, row.category]));
+  const categoryRules = await loadCategoryRules(pool);
   const client = await pool.connect();
   let inserted = 0;
   let updated = 0;
