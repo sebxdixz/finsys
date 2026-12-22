@@ -230,6 +230,96 @@ function fullDateTimeLabel(value) {
   }).format(new Date(value));
 }
 
+const CATEGORY_COLORS = {
+  'Supermercado': '#10b981',
+  'Comida y delivery': '#f97316',
+  'Alcohol': '#e11d48',
+  'Fiesta': '#f59e0b',
+  'Transporte': '#3b82f6',
+  'Viajes': '#06b6d4',
+  'Compras y Tiendas': '#8b5cf6',
+  'Ropa': '#ec4899',
+  'Salud': '#14b8a6',
+  'Cuidado personal': '#d946ef',
+  'Suscripciones': '#6366f1',
+  'Servicios': '#64748b',
+  'Vivienda': '#0284c7',
+  'Entretención': '#a855f7',
+  'Escalada': '#84cc16',
+  'Regalos': '#f472b6',
+  'Educación': '#0ea5e9',
+  'Mascotas': '#f59e0b',
+  'Aporte familiar': '#0d9488',
+  'Inversiones': '#2563eb',
+  'Ahorro': '#059669',
+  'Sueldo': '#10b981',
+  'Reembolso': '#14b8a6',
+  'Transferencias': '#64748b',
+  'Transferencia recibida': '#10b981',
+  'Transferencia entre cuentas propias': '#94a3b8',
+  'Gasto Compartido': '#0ea5e9',
+  'Pago tarjeta de crédito': '#6366f1',
+  'Pago de deuda': '#f43f5e',
+  'Comisiones e impuestos': '#78716c',
+  'AGON · Publicidad': '#ef4444',
+  'Sin clasificar': '#94a3b8',
+};
+
+const FALLBACK_PALETTE = ['#3b82f6', '#8b5cf6', '#ec4899', '#10b981', '#f59e0b', '#06b6d4', '#f43f5e', '#6366f1'];
+
+function categoryColor(name) {
+  const key = String(name || '');
+  if (CATEGORY_COLORS[key]) return CATEGORY_COLORS[key];
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) hash = ((hash << 5) - hash) + key.charCodeAt(i);
+  return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length];
+}
+
+function categoryBadgeStyle(name) {
+  const hex = categoryColor(name);
+  return `--cat-dot:${hex};--cat-bg:${hex}1a;--cat-border:${hex}3d;`;
+}
+
+function getTooltipEl() {
+  return document.querySelector('#chart-tooltip');
+}
+
+function positionChartTooltip(event) {
+  const tip = getTooltipEl();
+  if (!tip || tip.hidden) return;
+  const pad = 14;
+  const rect = tip.getBoundingClientRect();
+  let x = event.clientX + 16;
+  let y = event.clientY - rect.height / 2;
+  if (x + rect.width + pad > window.innerWidth) x = event.clientX - rect.width - 16;
+  if (y < pad) y = pad;
+  if (y + rect.height + pad > window.innerHeight) y = window.innerHeight - rect.height - pad;
+  tip.style.left = `${Math.round(x)}px`;
+  tip.style.top = `${Math.round(y)}px`;
+}
+
+function showChartTooltip(event, html) {
+  const tip = getTooltipEl();
+  if (!tip) return;
+  tip.innerHTML = html;
+  tip.hidden = false;
+  positionChartTooltip(event);
+}
+
+function hideChartTooltip() {
+  const tip = getTooltipEl();
+  if (tip) tip.hidden = true;
+}
+
+function updateNavSlider() {
+  const capsule = document.querySelector('.nav-capsule');
+  const slider = document.querySelector('.nav-pill-slider');
+  const active = capsule?.querySelector('.nav-tab.active');
+  if (!capsule || !slider || !active) return;
+  slider.style.width = `${active.offsetWidth}px`;
+  slider.style.transform = `translateX(${active.offsetLeft - 5}px)`;
+}
+
 function renderMonthly(rows) {
   const container = document.querySelector('#monthly-chart');
   const detailBody = document.querySelector('#monthly-detail-body');
@@ -241,20 +331,49 @@ function renderMonthly(rows) {
   }
   const chartRows = rows.slice(-12);
   const max = Math.max(...chartRows.flatMap((row) => [Number(row.income), Number(row.expenses)]), 1);
+  const half = max / 2;
   container.className = 'monthly-chart';
-  container.innerHTML = chartRows.map((row) => {
-    const incomeHeight = Math.max((Number(row.income) / max) * 100, 1);
-    const expenseHeight = Math.max((Number(row.expenses) / max) * 100, 1);
-    const label = new Intl.DateTimeFormat('es-CL', { month: 'short' }).format(new Date(`${row.month}-02T12:00:00`));
-    return `
-      <div class="month-group">
-        <div class="month-bars">
-          <div class="month-bar month-bar-income" style="height:${incomeHeight}%" title="Ingresos: ${currency.format(row.income)}"></div>
-          <div class="month-bar month-bar-expense" style="height:${expenseHeight}%" title="Gastos: ${currency.format(row.expenses)}"></div>
-        </div>
-        <div class="month-label">${escapeHtml(label)}</div>
-      </div>`;
-  }).join('');
+  container.innerHTML = `
+    <div class="monthly-canvas-wrap">
+      <div class="monthly-gridlines" aria-hidden="true">
+        <div class="monthly-gridline"><span>${escapeHtml(compactCurrency.format(max))}</span></div>
+        <div class="monthly-gridline"><span>${escapeHtml(compactCurrency.format(half))}</span></div>
+        <div class="monthly-gridline"><span>$0</span></div>
+      </div>
+      <div class="monthly-bars-stage">
+        ${chartRows.map((row, idx) => {
+          const income = Number(row.income || 0);
+          const expenses = Number(row.expenses || 0);
+          const incomeHeight = Math.max((income / max) * 100, 2);
+          const expenseHeight = Math.max((expenses / max) * 100, 2);
+          const label = new Intl.DateTimeFormat('es-CL', { month: 'short' }).format(new Date(`${row.month}-02T12:00:00`));
+          return `
+            <div class="month-group" data-month-idx="${idx}">
+              <div class="month-bars">
+                <div class="month-bar month-bar-income" style="height:${incomeHeight}%;animation-delay:${idx * 28}ms"></div>
+                <div class="month-bar month-bar-expense" style="height:${expenseHeight}%;animation-delay:${idx * 28 + 40}ms"></div>
+              </div>
+              <div class="month-label">${escapeHtml(label)}</div>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+
+  container.querySelectorAll('.month-group').forEach((group) => {
+    const row = chartRows[Number(group.dataset.monthIdx)];
+    const income = Number(row.income || 0);
+    const expenses = Number(row.expenses || 0);
+    const net = Number(row.net ?? (income - expenses));
+    const savePct = income > 0 ? Math.round((net / income) * 100) : 0;
+    const tipHtml = `
+      <div class="chart-tooltip-title">${escapeHtml(formatMonthLong(row.month))}</div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#10b981"></i>Ingresos</span><b>${currency.format(income)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#818cf8"></i>Gastos</span><b>${currency.format(expenses)}</b></div>
+      <div class="chart-tooltip-row"><span>Resultado</span><b style="color:${net >= 0 ? 'var(--positive)' : 'var(--negative)'}">${net >= 0 ? '+' : '−'}${currency.format(Math.abs(net))} (${savePct}%)</b></div>`;
+    group.addEventListener('mouseenter', (e) => showChartTooltip(e, tipHtml));
+    group.addEventListener('mousemove', positionChartTooltip);
+    group.addEventListener('mouseleave', hideChartTooltip);
+  });
 
   detailBody.innerHTML = [...rows].reverse().map((row) => {
     const net = Number(row.net || 0);
@@ -287,14 +406,17 @@ function renderGoals(goals) {
     summaryEl.textContent = `Acumulado total en metas: ${currency.format(totalSaved)} de ${currency.format(totalTarget)}`;
   }
   const UF_REF = 41500;
+  const ringR = 27;
+  const ringCirc = 2 * Math.PI * ringR;
   grid.innerHTML = state.goals.map((goal) => {
     const isLong = goal.horizon === 'long';
     const pct = Math.min(Math.max(Number(goal.progressPct || 0), 0), 100);
+    const dashOffset = ringCirc * (1 - pct / 100);
     const ufLabel = isLong ? ` · ~${Math.round(goal.targetAmount / UF_REF).toLocaleString('es-CL')} UF` : '';
     const eta = goal.remaining <= 0
       ? 'Meta cumplida ✓'
       : goal.monthsLeft != null
-        ? `~${goal.monthsLeft} mes${goal.monthsLeft === 1 ? '' : 'es'} a ${compactCurrency.format(goal.monthlyContribution)}/mes`
+        ? `~${goal.monthsLeft} mes${goal.monthsLeft === 1 ? '' : 'es'} · ${compactCurrency.format(goal.monthlyContribution)}/mes`
         : 'Define aporte mensual';
     return `
       <article class="goal-card ${isLong ? 'goal-card-long' : 'goal-card-short'}">
@@ -305,16 +427,27 @@ function renderGoals(goals) {
           </div>
           <button class="button button-secondary goal-edit-btn" type="button" data-edit-goal="${escapeHtml(goal.id)}">Actualizar</button>
         </div>
-        <div class="goal-amounts">
-          <strong>${currency.format(goal.currentAmount)}</strong>
-          <span>de ${currency.format(goal.targetAmount)}${ufLabel}</span>
-        </div>
-        <div class="goal-progress-wrap">
-          <div class="goal-progress-fill" style="width:${pct}%"></div>
+        <div class="goal-body-row">
+          <div class="goal-ring-wrap" aria-hidden="true">
+            <svg class="goal-ring-svg" viewBox="0 0 68 68">
+              <circle class="goal-ring-bg" cx="34" cy="34" r="${ringR}"></circle>
+              <circle class="goal-ring-fg" cx="34" cy="34" r="${ringR}" stroke-dasharray="${ringCirc.toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}"></circle>
+            </svg>
+            <span class="goal-ring-label">${Math.round(pct)}%</span>
+          </div>
+          <div class="goal-numbers-col">
+            <div class="goal-amounts">
+              <strong>${currency.format(goal.currentAmount)}</strong>
+              <span>de ${currency.format(goal.targetAmount)}${ufLabel}</span>
+            </div>
+            <div class="goal-progress-wrap">
+              <div class="goal-progress-fill" style="width:${pct}%"></div>
+            </div>
+          </div>
         </div>
         <div class="goal-meta">
-          <span><b>${pct}%</b> completado · faltan ${currency.format(goal.remaining)}</span>
-          <span>${escapeHtml(eta)}</span>
+          <span>Faltan <b>${currency.format(goal.remaining)}</b></span>
+          <span class="goal-eta-pill">${escapeHtml(eta)}</span>
         </div>
         ${goal.notes ? `<p class="goal-notes">${escapeHtml(goal.notes)}</p>` : ''}
       </article>`;
@@ -412,24 +545,34 @@ function renderNightlife(data) {
     const max = Math.max(...rows.map((row) => Number(row.total || 0)), 1);
     const worstMonth = data.worstMonth?.month;
     chart.className = 'nightlife-chart';
-    chart.innerHTML = rows.map((row) => {
+    chart.innerHTML = rows.map((row, idx) => {
       const alcVal = Number(row.alcohol || 0);
       const fieVal = Number(row.fiesta || 0);
       const totVal = Number(row.total || 0);
       const alcH = alcVal > 0 ? Math.max((alcVal / max) * 100, 3) : 0;
       const fieH = fieVal > 0 ? Math.max((fieVal / max) * 100, 3) : 0;
       const isWorst = totVal > 0 && row.month === worstMonth;
-      const tip = `${formatMonthLong(row.month)}: Total ${currency.format(totVal)} · Alcohol ${currency.format(alcVal)} · Fiesta ${currency.format(fieVal)}`;
       return `
-        <div class="nightlife-col${isWorst ? ' nightlife-col-worst' : ''}" title="${escapeHtml(tip)}">
+        <div class="nightlife-col${isWorst ? ' nightlife-col-worst' : ''}" data-nl-idx="${idx}">
           <span class="nightlife-col-val">${totVal > 0 ? compactCurrency.format(totVal) : '—'}</span>
           <div class="nightlife-stack">
-            ${fieH > 0 ? `<div class="nightlife-bar nightlife-bar-fiesta" style="height:${fieH}%"></div>` : ''}
-            ${alcH > 0 ? `<div class="nightlife-bar nightlife-bar-alcohol" style="height:${alcH}%"></div>` : ''}
+            ${fieH > 0 ? `<div class="nightlife-bar nightlife-bar-fiesta" style="height:${fieH}%;animation-delay:${idx * 25}ms"></div>` : ''}
+            ${alcH > 0 ? `<div class="nightlife-bar nightlife-bar-alcohol" style="height:${alcH}%;animation-delay:${idx * 25 + 35}ms"></div>` : ''}
           </div>
           <span class="month-label">${escapeHtml(formatMonthShort(row.month))}</span>
         </div>`;
     }).join('');
+    chart.querySelectorAll('.nightlife-col').forEach((col) => {
+      const row = rows[Number(col.dataset.nlIdx)];
+      const tipHtml = `
+        <div class="chart-tooltip-title">${escapeHtml(formatMonthLong(row.month))}</div>
+        <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#e11d48"></i>Alcohol</span><b>${currency.format(row.alcohol || 0)}</b></div>
+        <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#f59e0b"></i>Fiesta</span><b>${currency.format(row.fiesta || 0)}</b></div>
+        <div class="chart-tooltip-row"><span>Total</span><b>${currency.format(row.total || 0)}</b></div>`;
+      col.addEventListener('mouseenter', (e) => showChartTooltip(e, tipHtml));
+      col.addEventListener('mousemove', positionChartTooltip);
+      col.addEventListener('mouseleave', hideChartTooltip);
+    });
   }
 
   const culprits = document.querySelector('#nightlife-culprits');
@@ -472,32 +615,114 @@ function renderCategories(rows, subRows = []) {
     if (!subsByCat.has(sub.category)) subsByCat.set(sub.category, []);
     subsByCat.get(sub.category).push(sub);
   }
+  const grandTotal = rows.reduce((sum, r) => sum + Number(r.total || 0), 0) || 1;
   const max = Math.max(...rows.map((row) => Number(row.total)), 1);
-  container.className = 'category-chart';
-  container.innerHTML = rows.slice(0, 10).map((row) => {
+
+  // Interactive SVG Donut (Top 6 + Otros)
+  const topSix = rows.slice(0, 6).map((r) => ({
+    label: r.category,
+    total: Number(r.total || 0),
+    color: categoryColor(r.category),
+  }));
+  const restTotal = rows.slice(6).reduce((s, r) => s + Number(r.total || 0), 0);
+  const slices = restTotal > 0
+    ? [...topSix, { label: 'Otras', total: restTotal, color: '#94a3b8' }]
+    : topSix;
+  const r = 56;
+  const circ = 2 * Math.PI * r;
+  let offsetAcc = 0;
+  const arcsHtml = slices.map((slice, idx) => {
+    const frac = slice.total / grandTotal;
+    const len = Math.max(frac * circ - 1.5, 1.5);
+    const dashOffset = -offsetAcc;
+    offsetAcc += frac * circ;
+    return `<circle class="donut-seg" data-slice-idx="${idx}" cx="74" cy="74" r="${r}" stroke="${slice.color}" stroke-dasharray="${len.toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}"></circle>`;
+  }).join('');
+
+  const quickStatsHtml = slices.slice(0, 4).map((slice, idx) => {
+    const pct = Math.round((slice.total / grandTotal) * 100);
+    return `
+      <div class="donut-stat-pill" data-slice-idx="${idx}" data-filter-cat="${escapeHtml(slice.label)}">
+        <span class="donut-stat-left"><i class="donut-swatch" style="background:${slice.color}"></i><span>${escapeHtml(slice.label)}</span></span>
+        <span class="donut-stat-pct">${pct}%</span>
+      </div>`;
+  }).join('');
+
+  const barsHtml = rows.slice(0, 10).map((row) => {
+    const color = categoryColor(row.category);
     const subs = subsByCat.get(row.category) || [];
     const hasSubs = subs.length > 0;
     const expanded = hasSubs && Boolean(state.expandedCategories[row.category]);
     const catMax = Math.max(Number(row.total), 1);
     const subHtml = expanded ? `
-      <div class="subcategory-breakdown">
+      <div class="subcategory-breakdown" style="--cat-color:${color}">
         ${subs.map((sub) => `
           <div class="subcategory-row">
             <span class="subcategory-name">↳ ${escapeHtml(sub.subcategory)} <small class="muted">(${sub.count})</small></span>
-            <div class="category-track subcategory-track"><div class="category-fill subcategory-fill" style="width:${Math.max((Number(sub.total) / catMax) * 100, 3)}%"></div></div>
+            <div class="category-track subcategory-track"><div class="category-fill subcategory-fill" style="width:${Math.max((Number(sub.total) / catMax) * 100, 3)}%;--cat-color:${color}"></div></div>
             <span class="category-amount">${compactCurrency.format(sub.total)}</span>
           </div>`).join('')}
       </div>` : '';
     return `
       <div class="category-group">
         <div class="category-row${hasSubs ? ' category-row-expandable' : ''}" ${hasSubs ? `data-toggle-cat="${escapeHtml(row.category)}" role="button" tabindex="0"` : ''}>
-          <span class="category-name">${hasSubs ? `<span class="cat-chevron">${expanded ? '▾' : '▸'}</span>` : ''}${escapeHtml(row.category)}</span>
-          <div class="category-track"><div class="category-fill" style="width:${Math.max((Number(row.total) / max) * 100, 2)}%"></div></div>
+          <span class="category-name"><i class="donut-swatch" style="background:${color}"></i><span>${escapeHtml(row.category)}</span>${hasSubs ? `<span class="cat-chevron">${expanded ? '▾' : '▸'}</span>` : ''}</span>
+          <div class="category-track"><div class="category-fill" style="width:${Math.max((Number(row.total) / max) * 100, 2)}%;--cat-color:${color}"></div></div>
           <span class="category-amount">${compactCurrency.format(row.total)}</span>
         </div>
         ${subHtml}
       </div>`;
   }).join('');
+
+  container.className = 'category-chart';
+  container.innerHTML = `
+    <div class="donut-wrap">
+      <div class="donut-svg-box">
+        <svg class="donut-svg" viewBox="0 0 148 148" aria-label="Distribución de gastos">${arcsHtml}</svg>
+        <div class="donut-center">
+          <small id="donut-center-label">Total gasto</small>
+          <strong id="donut-center-value">${escapeHtml(compactCurrency.format(grandTotal))}</strong>
+          <span id="donut-center-pct">${rows.length} categorías</span>
+        </div>
+      </div>
+      <div class="donut-quick-stats">${quickStatsHtml}</div>
+    </div>
+    <div class="category-bars-list">${barsHtml}</div>`;
+
+  const centerLabel = container.querySelector('#donut-center-label');
+  const centerValue = container.querySelector('#donut-center-value');
+  const centerPct = container.querySelector('#donut-center-pct');
+  const resetCenter = () => {
+    centerLabel.textContent = 'Total gasto';
+    centerValue.textContent = compactCurrency.format(grandTotal);
+    centerPct.textContent = `${rows.length} categorías`;
+    container.querySelectorAll('.donut-seg.is-hovered').forEach((s) => s.classList.remove('is-hovered'));
+  };
+  const focusSlice = (idx) => {
+    const slice = slices[idx];
+    if (!slice) return;
+    const pct = Math.round((slice.total / grandTotal) * 100);
+    centerLabel.textContent = slice.label;
+    centerValue.textContent = compactCurrency.format(slice.total);
+    centerPct.textContent = `${pct}% del gasto`;
+    container.querySelectorAll('.donut-seg').forEach((seg) => {
+      seg.classList.toggle('is-hovered', Number(seg.dataset.sliceIdx) === idx);
+    });
+  };
+  container.querySelectorAll('[data-slice-idx]').forEach((el) => {
+    const idx = Number(el.dataset.sliceIdx);
+    el.addEventListener('mouseenter', () => focusSlice(idx));
+    el.addEventListener('mouseleave', resetCenter);
+    el.addEventListener('click', () => {
+      const cat = slices[idx]?.label;
+      if (cat && cat !== 'Otras' && elements.categoryFilter) {
+        elements.categoryFilter.value = cat;
+        elements.categoryFilter.dispatchEvent(new Event('change'));
+        document.querySelector('.movements-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  });
+
   container.querySelectorAll('[data-toggle-cat]').forEach((el) => {
     const toggle = () => {
       const cat = el.dataset.toggleCat;
@@ -840,7 +1065,7 @@ function renderMovements(movements) {
         <td>${escapeHtml(dateLabel(movement.post_date))}</td>
         <td>${descHtml}</td>
         <td>
-          <span class="category-badge">${escapeHtml(movement.category)}</span>
+          <span class="category-badge" style="${categoryBadgeStyle(movement.category)}">${escapeHtml(movement.category)}</span>
           ${movement.subcategory ? `<span class="subcategory-tag">${escapeHtml(movement.subcategory)}</span>` : ''}
         </td>
         <td>${escapeHtml(movement.account_name || movement.account_id)}</td>
@@ -1101,12 +1326,12 @@ function renderCashflow(data) {
       <span><i class="cf-dot cf-dot-savings"></i>Ahorro e inversión</span>
     </div>
     <div class="cf-columns">
-      ${chartMonths.map((m) => {
+      ${chartMonths.map((m, idx) => {
         const pct = (value) => `${Math.max((Math.max(value, 0) / maxValue) * 100, 0)}%`;
         return `
-        <div class="cf-col ${m.isFuture ? 'cf-future' : ''}" title="${cashflowMonthLabel(m.month, false)} · ${dateOnlyLabel(m.cycleStart)}–${dateOnlyLabel(m.cycleEnd)} — Real ${currency.format(m.result)} · Plan ${currency.format(m.plan.result)}">
+        <div class="cf-col ${m.isFuture ? 'cf-future' : ''}" data-cf-idx="${idx}">
           <div class="cf-bars">
-            <div class="cf-bar cf-bar-income" style="height:${pct(m.income)}"></div>
+            <div class="cf-bar cf-bar-income" style="height:${pct(m.income)};animation-delay:${idx * 25}ms"></div>
             <div class="cf-bar cf-stack">
               <div class="cf-seg cf-seg-savings" style="height:${pct(m.savings.total)}"></div>
               <div class="cf-seg cf-seg-variable" style="height:${pct(m.variable.total)}"></div>
@@ -1117,6 +1342,19 @@ function renderCashflow(data) {
         </div>`;
       }).join('')}
     </div>`;
+  chart.querySelectorAll('.cf-col').forEach((col) => {
+    const m = chartMonths[Number(col.dataset.cfIdx)];
+    const tipHtml = `
+      <div class="chart-tooltip-title">${escapeHtml(cashflowMonthLabel(m.month, false))} (${escapeHtml(dateOnlyLabel(m.cycleStart))}–${escapeHtml(dateOnlyLabel(m.cycleEnd))})</div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#10b981"></i>Ingresos</span><b>${currency.format(m.income || 0)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#6366f1"></i>Fijos</span><b>${currency.format(m.fixed.total || 0)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#f43f5e"></i>Variables</span><b>${currency.format(m.variable.total || 0)}</b></div>
+      <div class="chart-tooltip-row"><span><i class="chart-tooltip-dot" style="background:#0ea5e9"></i>Ahorro</span><b>${currency.format(m.savings.total || 0)}</b></div>
+      <div class="chart-tooltip-row"><span>Resultado real</span><b style="color:${m.result >= 0 ? 'var(--positive)' : 'var(--negative)'}">${currency.format(m.result || 0)}</b></div>`;
+    col.addEventListener('mouseenter', (e) => showChartTooltip(e, tipHtml));
+    col.addEventListener('mousemove', positionChartTooltip);
+    col.addEventListener('mouseleave', hideChartTooltip);
+  });
 
   // Tabla matriz: filas = conceptos, columnas = meses.
   head.innerHTML = `<tr><th>Concepto</th>${months.map((m) =>
@@ -1318,6 +1556,7 @@ function showView(view) {
   elements.cardsView.hidden = !cards;
   if (elements.cashflowView) elements.cashflowView.hidden = !cashflow;
   document.querySelectorAll('.nav-tab').forEach((tab) => tab.classList.toggle('active', tab.dataset.view === view));
+  requestAnimationFrame(updateNavSlider);
   window.history.replaceState(null, '', `#${view}`);
   if (payments) loadPayments().catch((error) => showToast(error.message, true));
   if (cards) loadCards().catch((error) => showToast(error.message, true));
@@ -2454,8 +2693,31 @@ elements.cardPaymentForm.addEventListener('submit', async (event) => {
   } catch (error) { errorBox.textContent = error.message; errorBox.hidden = false; }
 });
 
+const themeToggleBtn = document.querySelector('#theme-toggle');
+if (themeToggleBtn) {
+  themeToggleBtn.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('finsys-theme', next); } catch {}
+  });
+}
+
+window.addEventListener('resize', () => requestAnimationFrame(updateNavSlider));
+window.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    showView('overview');
+    const search = document.querySelector('#search-input');
+    if (search) {
+      search.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => { search.focus(); search.select(); }, 180);
+    }
+  }
+});
+
 async function boot() {
   try {
+    requestAnimationFrame(updateNavSlider);
     await loadStatus();
     await refreshDashboard();
     showView(['#overview', '#cashflow', '#profile', '#payments', '#cards'].includes(window.location.hash)

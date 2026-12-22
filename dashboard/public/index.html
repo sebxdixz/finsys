@@ -3,21 +3,25 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light">
+    <meta name="color-scheme" content="light dark">
     <title>FinSys · Finanzas personales</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <script src="/theme-init.js"></script>
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <div class="ambient ambient-one"></div>
-    <div class="ambient ambient-two"></div>
+    <div class="ambient ambient-one" aria-hidden="true"></div>
+    <div class="ambient ambient-two" aria-hidden="true"></div>
+    <div class="ambient ambient-three" aria-hidden="true"></div>
 
     <main class="shell">
       <header class="topbar">
         <div class="brand-wrap">
-          <div class="brand-mark" aria-hidden="true">F</div>
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V5h13"/><path d="M5 12h9"/><circle cx="17.5" cy="17.5" r="2.5" fill="currentColor" stroke="none"/></svg>
+          </div>
           <div>
             <p class="eyebrow">FINANZAS PERSONALES</p>
             <h1>FinSys</h1>
@@ -34,7 +38,11 @@
           <button id="configure-button" class="button button-secondary">Conectar Fintoc</button>
           <button id="sync-button" class="button button-primary" disabled>
             <span class="sync-icon" aria-hidden="true">↻</span>
-            Actualizar ahora
+            Actualizar
+          </button>
+          <button id="theme-toggle" class="icon-pill-btn" type="button" aria-label="Cambiar tema claro u oscuro" title="Cambiar tema (Claro / Oscuro)">
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
         </div>
       </header>
@@ -48,12 +56,30 @@
       </section>
 
       <nav class="app-nav" aria-label="Secciones">
-        <button class="nav-tab active" type="button" data-view="overview">Resumen</button>
-        <button class="nav-tab" type="button" data-view="cashflow">Flujo de Caja</button>
-        <button class="nav-tab" type="button" data-view="profile">Perfil y Metas</button>
-        <button class="nav-tab" type="button" data-view="cards">Tarjetas</button>
-        <button class="nav-tab" type="button" data-view="payments">Pagos</button>
-        <span class="nav-hint">Consulta, organiza y actúa desde un solo lugar.</span>
+        <div class="nav-capsule" role="tablist">
+          <span class="nav-pill-slider" aria-hidden="true"></span>
+          <button class="nav-tab active" type="button" data-view="overview" role="tab">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+            <span>Resumen</span>
+          </button>
+          <button class="nav-tab" type="button" data-view="cashflow" role="tab">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
+            <span>Flujo de Caja</span>
+          </button>
+          <button class="nav-tab" type="button" data-view="profile" role="tab">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+            <span>Perfil y Metas</span>
+          </button>
+          <button class="nav-tab" type="button" data-view="cards" role="tab">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
+            <span>Tarjetas</span>
+          </button>
+          <button class="nav-tab" type="button" data-view="payments" role="tab">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <span>Pagos</span>
+          </button>
+        </div>
+        <span class="nav-hint"><kbd>⌘K</kbd> buscar movimientos</span>
       </nav>
 
       <div id="overview-view" class="app-view">
@@ -128,12 +154,11 @@
       </section>
 
       <section class="agent-strip">
-        <div><p class="eyebrow">REGLAS Y CLASIFICACIÓN</p><h3>Patrones de categorización.</h3></div>
-        <div class="agent-stat"><strong id="agent-classified">0</strong><span>categorizados automáticamente</span></div>
-        <div class="agent-stat"><strong id="agent-patterns">0</strong><span>patrones unificados</span></div>
-        <div class="agent-stat"><strong id="agent-suggested">0</strong><span>sugerencias por revisar</span></div>
+        <div><p class="eyebrow">REGLAS Y CLASIFICACIÓN</p><h3>Motor automático</h3></div>
+        <div class="agent-stat"><strong id="agent-classified">0</strong><span>categorizados auto</span></div>
+        <div class="agent-stat"><strong id="agent-patterns">0</strong><span>patrones activos</span></div>
+        <div class="agent-stat"><strong id="agent-suggested">0</strong><span>sugerencias</span></div>
         <button id="run-agent-button" class="button button-primary" type="button">Ejecutar reglas</button>
-      </section>        </article>
       </section>
 
       <section class="panel goals-panel" id="goals-panel" hidden>
@@ -290,7 +315,11 @@
             <h3>Movimientos</h3>
           </div>
           <div class="movement-filters">
-            <input id="search-input" type="search" placeholder="Buscar por comercio o detalle…">
+            <div class="search-wrap">
+              <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="search-input" type="search" placeholder="Buscar por comercio o detalle…">
+              <kbd class="search-kbd">⌘K</kbd>
+            </div>
             <select id="type-filter">
               <option value="">Todos</option>
               <option value="Ingreso">Ingresos</option>
@@ -905,6 +934,7 @@
       </form>
     </dialog>
 
+    <div id="chart-tooltip" class="chart-tooltip" hidden aria-hidden="true"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="https://js.fintoc.com/v1/" defer></script>
     <script src="/app.js" defer></script>

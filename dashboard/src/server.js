@@ -3979,7 +3979,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://js.fintoc.com; connect-src 'self' https://*.fintoc.com; frame-src https://*.fintoc.com",
+    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' https://js.fintoc.com; connect-src 'self' https://*.fintoc.com; frame-src https://*.fintoc.com",
   );
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
